@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Patient, VisitRecord } from '../types';
 import {
   X,
@@ -15,6 +15,9 @@ import {
   FileSpreadsheet,
   FileType2,
   Globe,
+  Share2,
+  Copy,
+  Check,
 } from 'lucide-react';
 import {
   exportToJson,
@@ -25,6 +28,12 @@ import {
   exportToXlsx,
   exportToCsv,
   exportToHtml,
+  buildPrintableHtmlPayload,
+  triggerDownload,
+  redownloadExportedFile,
+  shareExportedFile,
+  copyExportedText,
+  ExportedFilePayload,
 } from '../utils/exportImport';
 
 interface PatientHistoryModalProps {
@@ -44,6 +53,22 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
 }) => {
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
+  const [lastExported, setLastExported] = useState<ExportedFilePayload | null>(null);
+  const [showPrintHelper, setShowPrintHelper] = useState(false);
+  const [actionNotice, setActionNotice] = useState('');
+  const [copiedFlag, setCopiedFlag] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  const scrollBodyTop = () => {
+    bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    document.body.classList.add('muyuan-printing-modal');
+    return () => {
+      document.body.classList.remove('muyuan-printing-modal');
+    };
+  }, []);
 
   const patientVisits = visits
     .filter(v => v.patientId === patient.id)
@@ -53,29 +78,108 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
   const singlePatientList = [patient];
 
   const handlePrint = () => {
-    window.print();
+    setActionNotice('');
+    let didOpenPrint = false;
+    const onBeforePrint = () => {
+      didOpenPrint = true;
+    };
+    window.addEventListener('beforeprint', onBeforePrint, { once: true });
+    try {
+      window.print();
+    } catch {
+      didOpenPrint = false;
+    }
+
+    const isTouchOrMobile =
+      window.innerWidth < 768 ||
+      (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
+
+    window.setTimeout(() => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      if (!didOpenPrint || isTouchOrMobile) {
+        setShowPrintHelper(true);
+        scrollBodyTop();
+      }
+    }, 260);
+  };
+
+  const handleSharePrintSheet = async () => {
+    const payload = buildPrintableHtmlPayload(singlePatientList, patientVisits, patient.name);
+    const res = await shareExportedFile(payload);
+    if (res === 'unsupported') {
+      triggerDownload(payload.blob, payload.filename);
+      setLastExported(payload);
+      setActionNotice('当前环境不支持直接拉起系统分享，已为您生成离线 A4 打印版网页，请用浏览器或 WPS 打开后打印。');
+      scrollBodyTop();
+    }
+  };
+
+  const handleDownloadPrintSheet = () => {
+    const payload = buildPrintableHtmlPayload(singlePatientList, patientVisits, patient.name);
+    triggerDownload(payload.blob, payload.filename);
+    setLastExported(payload);
+    setActionNotice('已生成 A4 打印版病历文件，可用手机浏览器或 WPS 打开直接打印 / 存为 PDF。');
+    scrollBodyTop();
+  };
+
+  const runSyncExport = (fn: () => ExportedFilePayload) => {
+    setActionNotice('');
+    setCopiedFlag(false);
+    try {
+      const payload = fn();
+      setLastExported(payload);
+      setIsExportMenuOpen(false);
+      scrollBodyTop();
+    } catch (err) {
+      console.error(err);
+      setActionNotice('导出失败，请稍后重试。');
+    }
   };
 
   const handleExportSingleDocx = async () => {
+    setActionNotice('');
+    setCopiedFlag(false);
     setIsExportingDocx(true);
     try {
-      await exportToDocx(singlePatientList, patientVisits, patient.name);
+      const payload = await exportToDocx(singlePatientList, patientVisits, patient.name);
+      setLastExported(payload);
       setIsExportMenuOpen(false);
+      scrollBodyTop();
     } catch (err) {
       console.error(err);
-      alert('导出该患者 DOCX 文档失败，请稍后重试。');
+      setActionNotice('导出该患者 DOCX 文档失败，请稍后重试。');
     } finally {
       setIsExportingDocx(false);
     }
   };
 
+  const handleShareLastExport = async () => {
+    if (!lastExported) return;
+    const res = await shareExportedFile(lastExported);
+    if (res === 'unsupported') {
+      redownloadExportedFile(lastExported);
+      setActionNotice('当前应用环境不支持系统分享，已再次触发浏览器下载；若仍无反应可点击“复制内容”。');
+    }
+  };
+
+  const handleCopyLastExport = async () => {
+    if (!lastExported) return;
+    const ok = await copyExportedText(lastExported);
+    if (ok) {
+      setCopiedFlag(true);
+      window.setTimeout(() => setCopiedFlag(false), 2000);
+    } else {
+      setActionNotice('复制失败，请手动重试或点击系统分享。');
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl sm:rounded-3xl max-w-4xl w-full max-h-[92vh] sm:max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto print-modal-backdrop">
+      <div className="bg-white rounded-2xl sm:rounded-3xl max-w-4xl w-full max-h-[92vh] sm:max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100 print-modal-card">
         {/* Header */}
-        <div className="bg-emerald-900 text-white px-3.5 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-2 flex-shrink-0 relative">
+        <div className="bg-emerald-900 text-white px-3.5 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-2 flex-shrink-0 relative print-modal-header">
           <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0 flex-1">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-800 flex items-center justify-center font-bold text-amber-200 shrink-0">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-800 flex items-center justify-center font-bold text-amber-200 shrink-0 print:hidden">
               {patient.name.slice(0, 1)}
             </div>
             <div className="min-w-0">
@@ -90,8 +194,9 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
               </p>
             </div>
           </div>
-          <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0 w-full sm:w-auto justify-end">
+          <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0 w-full sm:w-auto justify-end print:hidden">
             <button
+              type="button"
               onClick={handlePrint}
               className="flex items-center space-x-1 bg-emerald-800 hover:bg-emerald-700 text-emerald-100 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-medium transition border border-emerald-700 whitespace-nowrap"
             >
@@ -141,10 +246,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          exportToJson(singlePatientList, patientVisits, patient.name);
-                          setIsExportMenuOpen(false);
-                        }}
+                        onClick={() => runSyncExport(() => exportToJson(singlePatientList, patientVisits, patient.name))}
                         className="bg-emerald-700 hover:bg-emerald-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
                       >
                         <FileCode className="w-3.5 h-3.5 shrink-0" />
@@ -152,10 +254,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          exportToDoc(singlePatientList, patientVisits, patient.name);
-                          setIsExportMenuOpen(false);
-                        }}
+                        onClick={() => runSyncExport(() => exportToDoc(singlePatientList, patientVisits, patient.name))}
                         className="bg-blue-700 hover:bg-blue-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
                       >
                         <FileType2 className="w-3.5 h-3.5 shrink-0" />
@@ -172,10 +271,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          exportToXlsx(singlePatientList, patientVisits, patient.name);
-                          setIsExportMenuOpen(false);
-                        }}
+                        onClick={() => runSyncExport(() => exportToXlsx(singlePatientList, patientVisits, patient.name))}
                         className="bg-green-700 hover:bg-green-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
                       >
                         <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
@@ -183,10 +279,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          exportToCsv(singlePatientList, patientVisits, patient.name);
-                          setIsExportMenuOpen(false);
-                        }}
+                        onClick={() => runSyncExport(() => exportToCsv(singlePatientList, patientVisits, patient.name))}
                         className="bg-amber-700 hover:bg-amber-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
                       >
                         <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
@@ -194,10 +287,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          exportToMd(singlePatientList, patientVisits, patient.name);
-                          setIsExportMenuOpen(false);
-                        }}
+                        onClick={() => runSyncExport(() => exportToMd(singlePatientList, patientVisits, patient.name))}
                         className="bg-teal-700 hover:bg-teal-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
                       >
                         <FileText className="w-3.5 h-3.5 shrink-0" />
@@ -205,10 +295,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          exportToTxt(singlePatientList, patientVisits, patient.name);
-                          setIsExportMenuOpen(false);
-                        }}
+                        onClick={() => runSyncExport(() => exportToTxt(singlePatientList, patientVisits, patient.name))}
                         className="bg-slate-700 hover:bg-slate-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
                       >
                         <FileText className="w-3.5 h-3.5 shrink-0" />
@@ -216,10 +303,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          exportToHtml(singlePatientList, patientVisits, patient.name);
-                          setIsExportMenuOpen(false);
-                        }}
+                        onClick={() => runSyncExport(() => exportToHtml(singlePatientList, patientVisits, patient.name))}
                         className="bg-indigo-700 hover:bg-indigo-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
                       >
                         <Globe className="w-3.5 h-3.5 shrink-0" />
@@ -241,8 +325,114 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
         </div>
 
         {/* Content Body / Timeline */}
-        <div className="p-3.5 sm:p-6 overflow-y-auto flex-1 space-y-4 sm:space-y-6 bg-slate-50">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div ref={bodyRef} className="p-3.5 sm:p-6 overflow-y-auto flex-1 space-y-4 sm:space-y-6 bg-slate-50 print-modal-body">
+          {/* Mobile Print Helper Banner */}
+          {showPrintHelper && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 space-y-2.5 print:hidden">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h4 className="text-xs sm:text-sm font-bold text-amber-900">手机端打印 / 存为 PDF 助手</h4>
+                  <p className="text-[11px] text-amber-800 mt-0.5 leading-snug">
+                    部分手机内置浏览器或安卓App拦截了系统直接打印。您可通过下方按钮直接分享到打印机/微信/WPS，或下载 A4 打印版病历单：
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPrintHelper(false)}
+                  className="text-amber-600 hover:text-amber-900 p-0.5"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    try { window.print(); } catch { /* ignore */ }
+                  }}
+                  className="bg-amber-600 hover:bg-amber-500 text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>调用系统打印 / 存PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSharePrintSheet}
+                  className="bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>分享至打印机 / 微信 / WPS</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadPrintSheet}
+                  className="bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>下载 A4 打印单 (.html)</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Export Ready & Mobile Fallback Bar */}
+          {lastExported && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 space-y-2 print:hidden">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-emerald-900 truncate">
+                    已生成导出文件：{lastExported.filename}（{lastExported.sizeLabel}）
+                  </p>
+                  <p className="text-[11px] text-emerald-700 mt-0.5">
+                    若手机端未自动弹出下载，请点击右侧“系统分享保存”或“复制内容”：
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLastExported(null)}
+                  className="text-emerald-600 hover:text-emerald-900 p-0.5 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleShareLastExport}
+                  className="bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>系统分享 / 存到手机</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => redownloadExportedFile(lastExported)}
+                  className="bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>再次下载</span>
+                </button>
+                {lastExported.isText && (
+                  <button
+                    type="button"
+                    onClick={handleCopyLastExport}
+                    className="bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1"
+                  >
+                    {copiedFlag ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedFlag ? '已复制全文' : '复制内容'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {actionNotice && (
+            <div className="bg-blue-50 border border-blue-200 text-blue-800 px-3.5 py-2.5 rounded-xl text-xs font-medium print:hidden">
+              {actionNotice}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
             <div className="flex flex-wrap items-center gap-2">
               <h4 className="font-bold text-slate-800 text-sm">诊疗时间轴</h4>
               <span className="text-[11px] text-slate-500 bg-slate-200 px-2 py-0.5 rounded-full">支持复诊修改与自定义内容</span>
@@ -265,8 +455,8 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
           ) : (
             <div className="space-y-4 sm:space-y-6">
               {patientVisits.map((visit) => (
-                <div key={visit.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 relative overflow-hidden">
-                  <div className="absolute top-0 left-0 w-2 h-full bg-emerald-700"></div>
+                <div key={visit.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 relative overflow-hidden print-visit-card">
+                  <div className="absolute top-0 left-0 w-2 h-full bg-emerald-700 print:hidden"></div>
                   
                   {/* Visit Header */}
                   <div className="flex flex-wrap items-center justify-between pb-4 border-b border-slate-100 gap-2">
@@ -282,7 +472,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                     <div className="flex items-center space-x-2">
                       <button
                         onClick={() => onEditVisit(visit)}
-                        className="text-xs bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 px-3 py-1.5 rounded-xl font-medium transition flex items-center space-x-1 border border-slate-200"
+                        className="text-xs bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 px-3 py-1.5 rounded-xl font-medium transition flex items-center space-x-1 border border-slate-200 print:hidden"
                         title="修改此条看诊资料"
                       >
                         <Edit3 className="w-3.5 h-3.5" />

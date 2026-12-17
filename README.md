@@ -43,23 +43,36 @@
         └── DeploymentGuideModal.tsx# 【三端软件使用说明书与多端部署指南弹窗】分标签图文详解“软件操作说明书”、“Web 网页端”、“Windows 电脑端（x32/x64）”及“Android 安卓端”的安装、离线运行、看诊操作与防丢备份步骤。
 ```
 
+> 💡 **小白速查表：如果我想改某个地方，应该打开哪个文件？**
+> - 想改顶部标题或右上角按钮 → `src/components/Navbar.tsx`
+> - 想改手机底部 5 个导航按钮 → `src/components/MobileBottomNav.tsx`
+> - 想改四诊录入项或方剂加减 → `src/components/ConsultationForm.tsx`
+> - 想改预置的演示患者或经典方剂 → `src/mockData.ts`
+> - 想改导出 Excel / Word / JSON / HTML 的格式 → `src/utils/exportImport.ts`
+> - 想改打印排版或隐藏屏幕滑块 → `src/index.css` 与 `src/components/PatientHistoryModal.tsx`
+> - 想改部署子路径或自动化打包 → `vite.config.ts` 与 `.github/workflows/deploy.yml`
+
 ---
 
-## 📱 二、移动端深度适配与单页面体验（重点特性）
+## 📱 二、移动端（不同设备）深度适配与单页面体验
 
-针对中医师在手机、平板等移动设备上操作的实际场景，系统进行了专项针对性优化：
+针对中医师在**小屏手机（320px–375px，如 iPhone SE / 小屏安卓）、主流全面屏手机（390px–430px）、平板电脑（iPad / 安卓平板）以及电脑桌面端**上的临床操作场景，系统进行了专项针对性优化：
 
-1. **页面最底端彻底消灭横向滑块 (No Horizontal Overflow Slider)**：
-   - 移动端最令人困扰的莫过于页面底部出现横向滚动条或左右晃动的滑块。本项目在 `index.css` 中配置了全局 `overflow-x: hidden !important; max-width: 100vw !important;`，并在所有卡片、网格、按钮组中应用 `min-w-0`、`flex-wrap` 与自适应栅格，确保在任何屏幕宽度（320px、375px、414px 等小屏手机）下，所有内容均在**单页面垂直流式排版中舒适展开，绝对没有底部左右横向滚动滑块**。
-2. **移动端底部常驻导航栏 (`MobileBottomNav`)**：
-   - 在手机端浏览时，页面最底部固定吸附常驻导航栏，支持单手拇指轻松触达：
-     - 🔍 **检索档案**：随时一键返回首页搜索患者。
+1. **电脑端与移动端彻底隐藏视觉滑块 (No Visible Scrollbars)**：
+   - 在桌面端及手机端均常会遇到右侧原生粗滚动条或底部横向晃动滑块破坏界面整洁。本项目在 `index.css` 中配置了全局 `overflow-x: hidden !important; max-width: 100vw !important;`，并对全站元素统一设置 `scrollbar-width: none !important;`、`-ms-overflow-style: none !important;` 及 `::-webkit-scrollbar { display: none !important; width: 0px !important; height: 0px !important; }`，在保留鼠标滚轮与手指触控顺畅滚动的同时，**彻底隐藏右侧及底部视觉滑块**。
+2. **不同尺寸手机顶栏与弹窗自适应**：
+   - **顶部导航栏 (`Navbar`)**：在 `< 380px` 超窄屏手机上自动精简徽章前缀仅保留版本号（如 `v1.0.1`），确保“沐源医话”标题、版本号与右上角“说明书”按钮一行完整展示，绝不截断成省略号。
+   - **患者医案导出与时间轴弹窗 (`PatientHistoryModal`)**：手机端点击“导出此患者”时自动切换为屏幕正中自适应弹出卡片（带遮罩与快速关闭按钮），避免下拉菜单超出屏幕左侧；医案详情卡片在手机单列、平板/电脑双列自适应排版。
+3. **移动端底部五等分悬浮导航栏 (`MobileBottomNav`)**：
+   - 手机端页面底部固定常驻五等分对齐网格，支持单手拇指轻松触达：
+     - 🔍 **检索档案**：任意页面一键回到首页并自动聚焦搜索框。
      - 👤 **新建患者**：现场有新患者来访时，一键调出建档窗口。
-     - 🩺 **开方看诊**：中心核心突出大圆钮，点击直接进入临床表单。
+     - 🩺 **开方看诊**：中心圆形大按钮通过 `-mt-7` 向上浮出，下方文字“开方看诊”与其他四项水平齐平且完整显示。
      - 📖 **经典方剂**：快速翻阅伤寒金匮经典配伍。
-     - 💾 **多端备份**：随时导出数据或导入新资料。
-3. **安全触控距离与防遮挡边距**：
-   - 考虑到不同全面屏手机的底部手势横条，导航栏原生适配 `env(safe-area-inset-bottom)`。表单与列表底部均配置了 `pb-28` 充足的缓冲空间，确保滚动到底部时，提交保存按钮与文本内容完全露在导航栏上方，绝不发生误触或遮挡。
+     - 💾 **多端备份**：随时导出八大格式数据或导入新资料。
+4. **安全触控距离、打印支持与防遮挡边距**：
+   - 原生适配全面屏手机底部手势横条（`pb-[max(0.65rem,env(safe-area-inset-bottom))]`），表单与列表底部均设置 `pb-28` 安全缓冲距离，确保滚动到底部时保存按钮绝不被底栏盖住。
+   - 点击 **“打印医案”** 时支持整份病历分页 A4 打印，并在手机浏览器或 App 内自动弹出“打印 / 存为 PDF 助手”，支持一键拉起系统打印、分享至微信/WPS/打印机或下载 A4 打印单（`.html`）。
 
 ---
 
@@ -78,7 +91,7 @@
 
 ## 💾 四、数据备份与多格式含图导入导出支持
 
-系统支持 **8 大主流格式** 的双向导入与导出，并且**无论导出还是导入，患者的舌苔照片、检查单图片都会随文档一起同步处理，绝不丢失图片**：
+系统在**“全局数据备份弹窗”**与**“单个患者历史医案顶部”**均支持 **8 大主流格式** 的双向导入与导出，并且**无论导出全部患者还是导出单个患者，舌苔照片、检查单图片都会随文档一起同步处理，绝不丢失图片**；同时导出后会立即出现**“系统分享 / 存到手机”、“再次下载”、“复制内容”**操作条，兼容 iPhone Safari、安卓 Chrome、微信内置浏览器及安卓 APK：
 
 | 格式名称 | 适用场景 | 含图导出与导入机制 |
 | :--- | :--- | :--- |
@@ -178,23 +191,26 @@
 ### 教程 2：Cloudflare Pages 部署（全球高速 CDN 加速）
 1. 注册并登录 [Cloudflare Dashboard](https://dash.cloudflare.com/)。
 2. 在左侧菜单点击 **Workers & Pages** -> **Create application** -> 选择 **Pages** -> 点击 **Connect to Git**。
-3. 授权并选中您的 GitHub 医案仓库。
-4. 构建设置填入：
+3. 授权并选中您的 GitHub 医案仓库，生产分支选择 `main`（若希望直接托管已编译好的文件，也可选择 `gh-pages` 分支并将构建命令留空）。
+4. 若从源码分支（`main`）自动构建，构建设置填入：
    - **Framework preset**: `Vite`
-   - **Build command**: `npm run build`
+   - **Build command**: `npm install --legacy-peer-deps && npm run build`
    - **Build output directory**: `dist`
-5. 点击 **Save and Deploy**，Cloudflare 将在全球数百个边缘节点部署您的应用。
+5. 点击 **Save and Deploy**，Cloudflare 将在全球数百个边缘节点部署您的应用并自动签发 HTTPS 证书。
 
 ### 教程 3：Vercel 部署（秒级全自动上线）
 1. 注册登录 [Vercel 官网](https://vercel.com/)。
 2. 点击右上角 **Add New...** -> 选择 **Project**。
 3. 从 GitHub 列表中选择本项目仓库点击 **Import**。
-4. Vercel 会自动识别 Vite 项目并填充构建配置，无需做任何修改，直接点击 **Deploy** 即可上线。
+4. 如需避免可选依赖版本冲突，可在 **Build & Development Settings** 中将 **Install Command** 设为 `npm install --legacy-peer-deps`，**Build Command** 保持 `npm run build`，**Output Directory** 为 `dist`，直接点击 **Deploy** 即可上线。
 
 ### 教程 4：Netlify 部署
 1. 登录 [Netlify](https://www.netlify.com/)。
 2. 点击 **Add new site** -> **Import an existing project**，授权连接 GitHub 仓库。
-3. 检查构建参数（Build command 填 `npm run build`，Publish directory 填 `dist`），点击 **Deploy site**。
+3. 在构建设置中填入：
+   - **Build command**: `npm install --legacy-peer-deps && npm run build`
+   - **Publish directory**: `dist`
+4. 点击 **Deploy site**；也支持直接把本地执行 `npm run build` 产出的 `dist` 文件夹拖拽进 Netlify Drops 页面实现 10 秒零配置上线。
 
 ### 教程 5：Linux 独立服务器 (VPS) + Nginx 部署
 如果您租用了阿里云、腾讯云、华为云等云服务器（CentOS / Ubuntu / Debian）：
@@ -302,3 +318,18 @@
 ### 坑 12：CI 中 `npm install` 报对等依赖冲突（exit code 1）及 `Node.js 20 is deprecated` 警告
 - **现象**：工作流运行 `npm install` 时因 `esbuild@^0.25.0` 与 `vite@8` 的可选对等依赖版本差异而报错退出（exit code 1），或提示 `actions/checkout@v4`、`actions/setup-node@v4` 的 Node 20 运行时已弃用。
 - **避坑解法**：在 `.github/workflows/deploy.yml` 中统一使用 `npm install --legacy-peer-deps`，并将官方 Action 升级为原生支持 Node 24 的 `actions/checkout@v6`、`actions/setup-node@v6`、`actions/upload-artifact@v6`、`actions/download-artifact@v6`、`actions/setup-java@v5`，同时用原生 Git 推送 `gh-pages` 分支，彻底消除报错与警告。
+
+### 坑 13：移动端“导出此患者”下拉菜单在窄屏下被左侧裁切或显示不全
+- **现象**：手机端打开患者历史医案后点击右上角“导出此患者”，`w-80 right-0` 的悬浮菜单向左溢出屏幕边缘或被外层圆角容器裁切。
+- **避坑解法**：在 `PatientHistoryModal.tsx` 中使用响应式定位，桌面端保持右上按钮下拉展开，手机端（`< sm`）切换为 `fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-2rem)]` 全屏居中卡片，确保任何尺寸手机都能完整点选 8 种导出格式。
+
+### 坑 14：构建成功但仓库右侧 `Releases` 仍显示 `No releases published`
+- **现象**：工作流运行成功并生成了 Artifacts，但 GitHub 仓库主页右侧 Releases 始终为空，且缺少自动递增版本号与升级日志。
+- **避坑解法**：移除 `github-release` 仅限手动 `refs/tags/v*` 的触发限制；新增 `prepare-version` 任务自动读取历史标签递增 `v1.0.x` 版本号并注入网页与 APK，构建后自动汇总两次版本间的 Git 提交记录生成中文升级日志，并通过 `softprops/action-gh-release@v3` 自动创建标签并将压缩包与 APK 直接发布至 Releases。
+
+### 坑 15：移动端点击导出（JSON/TXT/MD/DOC/XLSX/CSV/HTML）或“打印医案”无反应
+- **现象**：在 iOS Safari、安卓 Chrome、微信内置浏览器或安卓 APK WebView 中点击导出后没有文件保存，或点击 `window.print()` 无反应、打印只截出第一屏。
+- **避坑解法**：
+  1. 在 `src/utils/exportImport.ts` 中禁止同步立即调用 `URL.revokeObjectURL(url)`（改为延迟 60 秒销毁），防止移动端浏览器尚未读取 Blob 就被提前释放；
+  2. 为每次导出返回文件对象并在弹窗中显示操作栏，提供手机原生的 **Web Share 系统分享（`navigator.share` 自动兼容多 MIME 类型）**、**再次下载** 与 **复制全文** 兜底功能；
+  3. 在 `src/index.css` 新增 `@media print` 样式隐藏无关按钮与背景、取消弹窗高度限制实现全篇分页打印，并在 `window.print()` 被手机端/WebView 拦截时自动弹出“打印 / 存为 PDF 助手”（支持分享给打印机/WPS 或下载自带打印按钮的 `.html` 打印单）。

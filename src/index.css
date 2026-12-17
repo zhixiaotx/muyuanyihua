@@ -31,3 +31,73 @@ html, body, #root, * {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+@media print {
+  @page {
+    margin: 12mm;
+    size: A4 portrait;
+  }
+
+  html,
+  body,
+  #root {
+    overflow: visible !important;
+    height: auto !important;
+    max-width: none !important;
+    width: 100% !important;
+    background: #ffffff !important;
+  }
+
+  body.muyuan-printing-modal header,
+  body.muyuan-printing-modal main,
+  body.muyuan-printing-modal nav,
+  body.muyuan-printing-modal .print\:hidden {
+    display: none !important;
+  }
+
+  body.muyuan-printing-modal .print-modal-backdrop {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    height: auto !important;
+  }
+
+  body.muyuan-printing-modal .print-modal-card {
+    max-height: none !important;
+    max-width: none !important;
+    width: 100% !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.muyuan-printing-modal .print-modal-header {
+    background: #ffffff !important;
+    color: #064e3b !important;
+    border-bottom: 2px solid #065f46 !important;
+    padding: 0 0 12px 0 !important;
+  }
+
+  body.muyuan-printing-modal .print-modal-header * {
+    color: #064e3b !important;
+    background: transparent !important;
+  }
+
+  body.muyuan-printing-modal .print-modal-body {
+    overflow: visible !important;
+    padding: 12px 0 0 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.muyuan-printing-modal .print-visit-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
+  }
+}

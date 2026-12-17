@@ -32,15 +32,130 @@ const getDateTimeStamp = () => {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}-${pad2(d.getMinutes())}-${pad2(d.getSeconds())}`;
 };
 
-export const triggerDownload = (blob: Blob, filename: string) => {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+export interface ExportedFilePayload {
+  blob: Blob;
+  filename: string;
+  mimeType: string;
+  sizeLabel: string;
+  isText: boolean;
+}
+
+const formatByteSize = (bytes: number): string => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
+
+const isTextExportFilename = (filename: string): boolean =>
+  /\.(json|txt|md|csv|html|htm)$/i.test(filename);
+
+export const triggerDownload = (blob: Blob, filename: string): ExportedFilePayload => {
+  const mimeType = blob.type || 'application/octet-stream';
+  const payload: ExportedFilePayload = {
+    blob,
+    filename,
+    mimeType,
+    sizeLabel: formatByteSize(blob.size),
+    isText: isTextExportFilename(filename),
+  };
+
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    // Keep anchor & Blob URL alive for 60s so iOS Safari / Android Chrome / WebViews never abort before saving
+    window.setTimeout(() => {
+      if (a.parentNode) {
+        a.parentNode.removeChild(a);
+      }
+      URL.revokeObjectURL(url);
+    }, 60000);
+  } catch (err) {
+    console.error('triggerDownload failed:', err);
+  }
+
+  return payload;
+};
+
+export const redownloadExportedFile = (payload: ExportedFilePayload): void => {
+  triggerDownload(payload.blob, payload.filename);
+};
+
+export const shareExportedFile = async (
+  payload: ExportedFilePayload
+): Promise<'shared' | 'aborted' | 'unsupported'> => {
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+    return 'unsupported';
+  }
+
+  const candidateTypes = Array.from(
+    new Set(
+      [
+        payload.mimeType || payload.blob.type,
+        payload.isText ? 'text/plain;charset=utf-8' : '',
+        'application/octet-stream',
+      ].filter(Boolean)
+    )
+  );
+
+  try {
+    if (typeof navigator.canShare === 'function') {
+      for (const mime of candidateTypes) {
+        const file = new File([payload.blob], payload.filename, { type: mime });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: payload.filename,
+            files: [file],
+          });
+          return 'shared';
+        }
+      }
+    }
+
+    if (payload.isText) {
+      const text = await payload.blob.text();
+      await navigator.share({
+        title: payload.filename,
+        text: text.slice(0, 60000),
+      });
+      return 'shared';
+    }
+
+    return 'unsupported';
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return 'aborted';
+    }
+    return 'unsupported';
+  }
+};
+
+export const copyExportedText = async (payload: ExportedFilePayload): Promise<boolean> => {
+  if (!payload.isText) return false;
+  try {
+    const text = await payload.blob.text();
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
 };
 
 // Escape HTML entities safely
@@ -57,7 +172,11 @@ const getExportPrefix = (filePrefix?: string) => {
 };
 
 // 1. JSON Export
-export const exportToJson = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
+export const exportToJson = (
+  patients: Patient[],
+  visits: VisitRecord[],
+  filePrefix?: string
+): ExportedFilePayload => {
   const data = {
     app: '沐源医话',
     version: '2.0',
@@ -66,11 +185,15 @@ export const exportToJson = (patients: Patient[], visits: VisitRecord[], filePre
     visits,
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
-  triggerDownload(blob, `${getExportPrefix(filePrefix)}_完整备份_${getDateTimeStamp()}.json`);
+  return triggerDownload(blob, `${getExportPrefix(filePrefix)}_完整备份_${getDateTimeStamp()}.json`);
 };
 
 // 2. TXT Export (includes embedded Base64 image data lines)
-export const exportToTxt = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
+export const exportToTxt = (
+  patients: Patient[],
+  visits: VisitRecord[],
+  filePrefix?: string
+): ExportedFilePayload => {
   let txt = `【沐源医话 - 中医电子医案完整导出（含诊疗图片）】\n`;
   txt += `导出时间: ${new Date().toLocaleString()}\n`;
   txt += `患者总数: ${patients.length} 位 | 医案总数: ${visits.length} 诊\n\n`;
@@ -110,11 +233,15 @@ export const exportToTxt = (patients: Patient[], visits: VisitRecord[], filePref
   txt += `\n<!--MUYUAN_JSON_START-->\n${JSON.stringify({ patients, visits })}\n<!--MUYUAN_JSON_END-->\n`;
 
   const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
-  triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案文本含图_${getDateTimeStamp()}.txt`);
+  return triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案文本含图_${getDateTimeStamp()}.txt`);
 };
 
 // 3. Markdown Export (.md, embeds Markdown base64 images)
-export const exportToMd = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
+export const exportToMd = (
+  patients: Patient[],
+  visits: VisitRecord[],
+  filePrefix?: string
+): ExportedFilePayload => {
   let md = `# 沐源医话 - 中医电子医案档案\n\n`;
   md += `> 导出时间: ${new Date().toLocaleString()} | 患者总数: ${patients.length} | 医案总数: ${visits.length}\n\n`;
 
@@ -155,7 +282,7 @@ export const exportToMd = (patients: Patient[], visits: VisitRecord[], filePrefi
   md += `\n<!--MUYUAN_JSON_START\n${JSON.stringify({ patients, visits })}\nMUYUAN_JSON_END-->\n`;
 
   const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-  triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案笔记含图_${getDateTimeStamp()}.md`);
+  return triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案笔记含图_${getDateTimeStamp()}.md`);
 };
 
 // Build shared HTML body for HTML & Word DOC export
@@ -212,7 +339,56 @@ const buildRichHtmlBody = (patients: Patient[], visits: VisitRecord[], isWordDoc
 };
 
 // 4. HTML Export
-export const exportToHtml = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
+export const buildPrintableHtmlPayload = (
+  patients: Patient[],
+  visits: VisitRecord[],
+  filePrefix?: string
+): ExportedFilePayload => {
+  const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>沐源医话 - 电子医案打印单</title>
+  <style>
+    @page{size:A4;margin:12mm;}
+    body{font-family:"PingFang SC","Microsoft YaHei",sans-serif;padding:20px;color:#1e293b;max-width:960px;margin:auto;background:#f8fafc;}
+    .print-bar{display:flex;align-items:center;justify-content:space-between;background:#064e3b;color:#fff;padding:12px 16px;border-radius:12px;margin-bottom:20px;}
+    .print-btn{background:#d97706;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-weight:bold;cursor:pointer;font-size:14px;}
+    h1{color:#065f46;border-bottom:3px solid #065f46;padding-bottom:10px;font-size:22px;}
+    .summary{color:#475569;font-size:13px;margin-bottom:20px;}
+    h2{color:#047857;margin-top:24px;font-size:17px;border-left:4px solid #059669;padding-left:10px;}
+    .card{background:#ffffff;border:1px solid #cbd5e1;border-radius:12px;padding:16px;margin-bottom:14px;break-inside:avoid;}
+    .meta{color:#065f46;font-size:13px;margin-bottom:10px;border-bottom:1px solid #f1f5f9;padding-bottom:6px;}
+    .herb{display:inline-block;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;padding:3px 8px;border-radius:6px;margin:2px;font-size:13px;}
+    @media print{.print-bar{display:none !important;}body{background:#fff;padding:0;}}
+  </style>
+</head>
+<body>
+<div class="print-bar">
+  <span>沐源医话 · A4 病历打印单</span>
+  <button class="print-btn" onclick="window.print()">立即打印 / 存为 PDF</button>
+</div>
+${buildRichHtmlBody(patients, visits, false)}
+</body>
+</html>`;
+
+  const filename = `${getExportPrefix(filePrefix)}_病历打印单_${getDateTimeStamp()}.html`;
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  return {
+    blob,
+    filename,
+    mimeType: 'text/html;charset=utf-8',
+    sizeLabel: formatByteSize(blob.size),
+    isText: true,
+  };
+};
+
+export const exportToHtml = (
+  patients: Patient[],
+  visits: VisitRecord[],
+  filePrefix?: string
+): ExportedFilePayload => {
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -235,11 +411,15 @@ ${buildRichHtmlBody(patients, visits, false)}
 </html>`;
 
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  triggerDownload(blob, `${getExportPrefix(filePrefix)}_网页病历含图_${getDateTimeStamp()}.html`);
+  return triggerDownload(blob, `${getExportPrefix(filePrefix)}_网页病历含图_${getDateTimeStamp()}.html`);
 };
 
 // 5. DOC Export (Microsoft Word / WPS compatible .doc with embedded images)
-export const exportToDoc = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
+export const exportToDoc = (
+  patients: Patient[],
+  visits: VisitRecord[],
+  filePrefix?: string
+): ExportedFilePayload => {
   const docHtml = `<html xmlns:o="urn:schemas-microsoft-com:office:office"
 xmlns:w="urn:schemas-microsoft-com:office:word"
 xmlns="http://www.w3.org/TR/REC-html40">
@@ -271,7 +451,7 @@ ${buildRichHtmlBody(patients, visits, true)}
 </html>`;
 
   const blob = new Blob(['\ufeff', docHtml], { type: 'application/msword;charset=utf-8' });
-  triggerDownload(blob, `${getExportPrefix(filePrefix)}_Word医案文档含图_${getDateTimeStamp()}.doc`);
+  return triggerDownload(blob, `${getExportPrefix(filePrefix)}_Word医案文档含图_${getDateTimeStamp()}.doc`);
 };
 
 // Helper: decode Base64 data URI to Uint8Array and normalize format + dimensions for DOCX ImageRun
@@ -290,20 +470,31 @@ const prepareDocxImage = async (
   if (!dataUrl.startsWith('data:image/')) return null;
 
   const dimensions = await new Promise<{ width: number; height: number; img: HTMLImageElement | null }>((resolve) => {
+    let settled = false;
+    const finish = (res: { width: number; height: number; img: HTMLImageElement | null }) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+    const timer = window.setTimeout(() => finish({ width: 320, height: 240, img: null }), 2500);
     const img = new Image();
     img.onload = () => {
+      window.clearTimeout(timer);
       const natW = img.naturalWidth || 400;
       const natH = img.naturalHeight || 300;
       const maxW = 420;
       const maxH = 380;
       const ratio = Math.min(maxW / natW, maxH / natH, 1);
-      resolve({
+      finish({
         width: Math.max(60, Math.round(natW * ratio)),
         height: Math.max(60, Math.round(natH * ratio)),
         img,
       });
     };
-    img.onerror = () => resolve({ width: 320, height: 240, img: null });
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      finish({ width: 320, height: 240, img: null });
+    };
     img.src = dataUrl;
   });
 
@@ -348,7 +539,11 @@ const prepareDocxImage = async (
 };
 
 // 5b. Native DOCX Export (.docx OOXML with embedded binary images)
-export const exportToDocx = async (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
+export const exportToDocx = async (
+  patients: Patient[],
+  visits: VisitRecord[],
+  filePrefix?: string
+): Promise<ExportedFilePayload> => {
   const children: Paragraph[] = [];
   const totalImages = visits.reduce((sum, v) => sum + (v.images?.length || 0), 0);
 
@@ -520,7 +715,7 @@ export const exportToDocx = async (patients: Patient[], visits: VisitRecord[], f
   });
 
   const blob = await Packer.toBlob(doc);
-  triggerDownload(blob, `${getExportPrefix(filePrefix)}_Word医案文档含图_${getDateTimeStamp()}.docx`);
+  return triggerDownload(blob, `${getExportPrefix(filePrefix)}_Word医案文档含图_${getDateTimeStamp()}.docx`);
 };
 
 // 6. CSV Export (with embedded image data column)
@@ -529,7 +724,11 @@ const escapeCsvCell = (val: string | number | undefined) => {
   return `"${str.replace(/"/g, '""')}"`;
 };
 
-export const exportToCsv = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
+export const exportToCsv = (
+  patients: Patient[],
+  visits: VisitRecord[],
+  filePrefix?: string
+): ExportedFilePayload => {
   const headers = [
     '患者ID', '患者姓名', '性别', '年龄', '电话', '标签',
     '医案ID', '就诊日期', '就诊类型', '主诉', '现病史',
@@ -576,11 +775,15 @@ export const exportToCsv = (patients: Patient[], visits: VisitRecord[], filePref
   });
 
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案表格含图_${getDateTimeStamp()}.csv`);
+  return triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案表格含图_${getDateTimeStamp()}.csv`);
 };
 
 // 7. XLSX Export (Multi-sheet Excel workbook with chunked Base64 images to avoid Excel 32,767-char cell limit!)
-export const exportToXlsx = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
+export const exportToXlsx = (
+  patients: Patient[],
+  visits: VisitRecord[],
+  filePrefix?: string
+): ExportedFilePayload => {
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: 医案明细
@@ -625,7 +828,11 @@ export const exportToXlsx = (patients: Patient[], visits: VisitRecord[], filePre
       '附带图片数量': (v.images || []).length,
     };
   });
-  const wsVisits = XLSX.utils.json_to_sheet(visitRows);
+  const wsVisits = XLSX.utils.json_to_sheet(
+    visitRows.length > 0
+      ? visitRows
+      : [{ '患者姓名': patients[0]?.name || '', '提示': '暂无看诊记录（可先查看“患者档案”工作表）' }]
+  );
   XLSX.utils.book_append_sheet(wb, wsVisits, '医案明细');
 
   // Sheet 2: 患者档案
@@ -671,7 +878,7 @@ export const exportToXlsx = (patients: Patient[], visits: VisitRecord[], filePre
 
   const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  triggerDownload(blob, `${getExportPrefix(filePrefix)}_Excel医案含图_${getDateTimeStamp()}.xlsx`);
+  return triggerDownload(blob, `${getExportPrefix(filePrefix)}_Excel医案含图_${getDateTimeStamp()}.xlsx`);
 };
 
 // ======================== IMPORT PARSERS ========================

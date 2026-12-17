@@ -11,6 +11,8 @@ import {
   Globe,
   FileType2,
   Image as ImageIcon,
+  Share2,
+  Copy,
 } from 'lucide-react';
 import {
   exportToJson,
@@ -24,6 +26,10 @@ import {
   parseTextImport,
   parseBinaryFileImport,
   ParsedImportResult,
+  ExportedFilePayload,
+  redownloadExportedFile,
+  shareExportedFile,
+  copyExportedText,
 } from '../utils/exportImport';
 
 interface BackupRestoreModalProps {
@@ -44,21 +50,58 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const [selectedFileName, setSelectedFileName] = useState('');
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [isExportingDocx, setIsExportingDocx] = useState(false);
+  const [lastExported, setLastExported] = useState<ExportedFilePayload | null>(null);
+  const [copiedFlag, setCopiedFlag] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   const totalImagesCount = visits.reduce((sum, v) => sum + (v.images?.length || 0), 0);
 
+  const runSyncExport = (fn: () => ExportedFilePayload) => {
+    setErrorMsg('');
+    setCopiedFlag(false);
+    try {
+      const payload = fn();
+      setLastExported(payload);
+    } catch (err) {
+      console.error(err);
+      setErrorMsg('导出文件失败，请稍后重试。');
+    }
+  };
+
   const handleExportDocx = async () => {
     setErrorMsg('');
+    setCopiedFlag(false);
     setIsExportingDocx(true);
     try {
-      await exportToDocx(patients, visits);
+      const payload = await exportToDocx(patients, visits);
+      setLastExported(payload);
     } catch (err) {
       console.error(err);
       setErrorMsg('生成 DOCX 文档失败，请检查图片数据或稍后重试。');
     } finally {
       setIsExportingDocx(false);
+    }
+  };
+
+  const handleShareLastExport = async () => {
+    if (!lastExported) return;
+    setErrorMsg('');
+    const res = await shareExportedFile(lastExported);
+    if (res === 'unsupported') {
+      redownloadExportedFile(lastExported);
+      setErrorMsg('当前浏览环境不支持直接系统分享，已重新触发下载；如仍无效请点击“复制内容”。');
+    }
+  };
+
+  const handleCopyLastExport = async () => {
+    if (!lastExported) return;
+    const ok = await copyExportedText(lastExported);
+    if (ok) {
+      setCopiedFlag(true);
+      window.setTimeout(() => setCopiedFlag(false), 2000);
+    } else {
+      setErrorMsg('复制失败，请使用系统分享或重新下载。');
     }
   };
 
@@ -190,20 +233,23 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
               <button
-                onClick={() => exportToJson(patients, visits)}
+                type="button"
+                onClick={() => runSyncExport(() => exportToJson(patients, visits))}
                 className="bg-emerald-700 hover:bg-emerald-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileCode className="w-3.5 h-3.5 shrink-0" />
                 <span>JSON 备份</span>
               </button>
               <button
-                onClick={() => exportToDoc(patients, visits)}
+                type="button"
+                onClick={() => runSyncExport(() => exportToDoc(patients, visits))}
                 className="bg-blue-700 hover:bg-blue-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileType2 className="w-3.5 h-3.5 shrink-0" />
                 <span>DOC 文档</span>
               </button>
               <button
+                type="button"
                 onClick={handleExportDocx}
                 disabled={isExportingDocx}
                 className="bg-sky-700 hover:bg-sky-600 disabled:opacity-60 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
@@ -212,41 +258,96 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                 <span>{isExportingDocx ? '生成中...' : 'DOCX 文档'}</span>
               </button>
               <button
-                onClick={() => exportToXlsx(patients, visits)}
+                type="button"
+                onClick={() => runSyncExport(() => exportToXlsx(patients, visits))}
                 className="bg-green-700 hover:bg-green-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
                 <span>XLSX 表格</span>
               </button>
               <button
-                onClick={() => exportToCsv(patients, visits)}
+                type="button"
+                onClick={() => runSyncExport(() => exportToCsv(patients, visits))}
                 className="bg-amber-700 hover:bg-amber-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
                 <span>CSV 表格</span>
               </button>
               <button
-                onClick={() => exportToMd(patients, visits)}
+                type="button"
+                onClick={() => runSyncExport(() => exportToMd(patients, visits))}
                 className="bg-teal-700 hover:bg-teal-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileText className="w-3.5 h-3.5 shrink-0" />
                 <span>MD 笔记</span>
               </button>
               <button
-                onClick={() => exportToTxt(patients, visits)}
+                type="button"
+                onClick={() => runSyncExport(() => exportToTxt(patients, visits))}
                 className="bg-slate-700 hover:bg-slate-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileText className="w-3.5 h-3.5 shrink-0" />
                 <span>TXT 文本</span>
               </button>
               <button
-                onClick={() => exportToHtml(patients, visits)}
+                type="button"
+                onClick={() => runSyncExport(() => exportToHtml(patients, visits))}
                 className="bg-indigo-700 hover:bg-indigo-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <Globe className="w-3.5 h-3.5 shrink-0" />
                 <span>HTML 病历</span>
               </button>
             </div>
+
+            {lastExported && (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 space-y-2 mt-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-emerald-900 truncate">
+                      已生成导出：{lastExported.filename}（{lastExported.sizeLabel}）
+                    </p>
+                    <p className="text-[11px] text-emerald-700 mt-0.5">
+                      手机浏览器或App内如未自动弹出下载，可点击下方按钮保存或分享：
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLastExported(null)}
+                    className="text-emerald-600 hover:text-emerald-900 p-0.5 shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleShareLastExport}
+                    className="bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>系统分享 / 存到手机</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => redownloadExportedFile(lastExported)}
+                    className="bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>再次下载</span>
+                  </button>
+                  {lastExported.isText && (
+                    <button
+                      type="button"
+                      onClick={handleCopyLastExport}
+                      className="bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1"
+                    >
+                      {copiedFlag ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedFlag ? '已复制全文' : '复制内容'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Import Section (All Formats + Images) */}
