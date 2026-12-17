@@ -142,7 +142,7 @@
 
 ### 教程 0：零基础小白在自己电脑上跑起来（3 分钟本地上手）
 如果您从未接触过编程，只需 3 步就能在自己电脑上启动本项目并打包：
-1. 安装 [Node.js（建议 20 LTS 长期支持版）](https://nodejs.org/)，安装过程一路点“下一步”即可。
+1. 安装 [Node.js（建议 22 / 24 LTS 版本）](https://nodejs.org/)，安装过程一路点“下一步”即可。
 2. 在项目文件夹空白处右键打开终端（Windows 可用 PowerShell / CMD），依次输入下面两条命令：
    ```bash
    npm install
@@ -229,7 +229,7 @@
 
 ### 教程 7：Android 原生 APK 本地打包与安装
 如果您希望在本地自己修改代码并生成 `.apk` 安装包：
-1. 确保电脑已安装 Node.js、JDK 17 和 [Android Studio](https://developer.android.com/studio)。
+1. 确保电脑已安装 Node.js 24+、JDK 21 和 [Android Studio](https://developer.android.com/studio)。
 2. 在项目根目录执行：
    ```bash
    npm install
@@ -291,3 +291,8 @@
 ### 坑 10：在看诊页面中途添加新患者时触发嵌套 `<form>` 警告或丢失已填内容
 - **现象**：医生写到一半发现忘了建档，若跳回首页新建患者会导致当前输入的四诊草稿清空，或将弹窗写在主表单 `<form>` 内部导致点击保存弹窗同时提交外层表单。
 - **避坑解法**：在 `ConsultationForm.tsx` 的选择患者区域直接提供“添加患者”按钮，并将 `<NewPatientModal>` 渲染在主 `</form>` 外部，保存新患者后自动回填选中并保留当前表单全部录入内容。
+
+### 坑 11：GitHub Actions 报错 `Dependencies lock file is not found`
+- **现象**：运行 `build-web-and-gh-pages` 时在 `Set up Node.js` 步骤直接失败，提示找不到 `package-lock.json, npm-shrinkwrap.json, yarn.lock`。
+- **原因**：在工作流 `.github/workflows/deploy.yml` 中启用了 `cache: 'npm'`，该选项强制要求仓库根目录存在 `package-lock.json`，而本项目使用 `bun.lock`。
+- **避坑解法**：移除 `actions/setup-node@v4` 中的 `cache: 'npm'` 配置，同时将 Node.js 升级至 `24`、Android 编译 JDK 升级至 `21`（匹配 Vite 8 与 Capacitor 9 要求），重新推送后即可顺利通过。
