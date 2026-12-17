@@ -1,0 +1,316 @@
+import React, { useState } from 'react';
+import { Patient, VisitRecord } from '../types';
+import {
+  X,
+  Download,
+  Upload,
+  Check,
+  FileText,
+  FileCode,
+  FileSpreadsheet,
+  Globe,
+  FileType2,
+  Image as ImageIcon,
+} from 'lucide-react';
+import {
+  exportToJson,
+  exportToTxt,
+  exportToMd,
+  exportToDoc,
+  exportToDocx,
+  exportToXlsx,
+  exportToCsv,
+  exportToHtml,
+  parseTextImport,
+  parseBinaryFileImport,
+  ParsedImportResult,
+} from '../utils/exportImport';
+
+interface BackupRestoreModalProps {
+  patients: Patient[];
+  visits: VisitRecord[];
+  onClose: () => void;
+  onRestoreData: (patients: Patient[], visits: VisitRecord[]) => void;
+}
+
+export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
+  patients,
+  visits,
+  onClose,
+  onRestoreData,
+}) => {
+  const [importText, setImportText] = useState('');
+  const [pendingBinaryResult, setPendingBinaryResult] = useState<ParsedImportResult | null>(null);
+  const [selectedFileName, setSelectedFileName] = useState('');
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [isExportingDocx, setIsExportingDocx] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const totalImagesCount = visits.reduce((sum, v) => sum + (v.images?.length || 0), 0);
+
+  const handleExportDocx = async () => {
+    setErrorMsg('');
+    setIsExportingDocx(true);
+    try {
+      await exportToDocx(patients, visits);
+    } catch (err) {
+      console.error(err);
+      setErrorMsg('生成 DOCX 文档失败，请检查图片数据或稍后重试。');
+    } finally {
+      setIsExportingDocx(false);
+    }
+  };
+
+  const applyImportResult = (result: ParsedImportResult) => {
+    const modeLabel = importMode === 'replace' ? '覆盖替换当前全部数据' : '合并追加到现有数据';
+    const summary = `解析成功（格式：${result.sourceFormat}）\n• 患者：${result.patients.length} 位\n• 医案：${result.visits.length} 条\n• 随附诊疗图片：${result.imageCount} 张\n\n确认以【${modeLabel}】方式导入吗？`;
+
+    if (!window.confirm(summary)) return;
+
+    if (importMode === 'replace' && result.mode === 'structured') {
+      onRestoreData(result.patients, result.visits);
+    } else {
+      // Merge without duplicating identical IDs
+      const existingPatientIds = new Set(patients.map((p) => p.id));
+      const newPatients = result.patients.filter((p) => !existingPatientIds.has(p.id));
+      const updatedPatients = patients.map((p) => {
+        const incoming = result.patients.find((np) => np.id === p.id);
+        return incoming || p;
+      });
+
+      const existingVisitIds = new Set(visits.map((v) => v.id));
+      const newVisits = result.visits.filter((v) => !existingVisitIds.has(v.id));
+      const updatedVisits = visits.map((v) => {
+        const incoming = result.visits.find((nv) => nv.id === v.id);
+        return incoming || v;
+      });
+
+      onRestoreData([...newPatients, ...updatedPatients], [...newVisits, ...updatedVisits]);
+    }
+
+    setSuccessMsg(
+      `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案及 ${result.imageCount} 张诊疗图片！`
+    );
+    setTimeout(() => onClose(), 1600);
+  };
+
+  const handleImport = () => {
+    setErrorMsg('');
+    if (pendingBinaryResult) {
+      applyImportResult(pendingBinaryResult);
+      return;
+    }
+
+    const text = importText.trim();
+    if (!text) {
+      setErrorMsg('请先选择文件或粘贴需要导入的数据内容。');
+      return;
+    }
+
+    try {
+      const result = parseTextImport(text, selectedFileName);
+      applyImportResult(result);
+    } catch (err) {
+      console.error(err);
+      setErrorMsg('解析导入内容失败，请检查文件是否损坏或格式是否正确。');
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setErrorMsg('');
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSelectedFileName(file.name);
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+
+    if (ext === 'xlsx' || ext === 'xls' || ext === 'docx') {
+      try {
+        const parsed = await parseBinaryFileImport(file);
+        setPendingBinaryResult(parsed);
+        setImportText(
+          `[已读取二进制文件: ${file.name}]\n解析出 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案、${parsed.imageCount} 张随附诊疗图片。请点击下方按钮确认导入。`
+        );
+      } catch (err) {
+        console.error(err);
+        setErrorMsg(`读取 ${ext.toUpperCase()} 文件失败，请确认文件未加密或未损坏。`);
+      }
+      return;
+    }
+
+    setPendingBinaryResult(null);
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const content = (event.target?.result as string) || '';
+      setImportText(content);
+    };
+    reader.readAsText(file);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+      <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl overflow-hidden border border-slate-100 max-h-[92vh] flex flex-col">
+        {/* Modal Header */}
+        <div className="bg-emerald-900 text-white px-5 sm:px-6 py-4 flex items-center justify-between flex-shrink-0">
+          <div className="flex items-center space-x-2">
+            <Download className="w-5 h-5 text-amber-300" />
+            <h3 className="text-base sm:text-lg font-bold">数据备份与多格式含图导入导出</h3>
+          </div>
+          <button onClick={onClose} className="text-emerald-300 hover:text-white p-1 rounded-lg transition">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Content */}
+        <div className="p-4 sm:p-6 space-y-5 overflow-y-auto flex-1">
+          {successMsg && (
+            <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs sm:text-sm font-medium flex items-center space-x-2">
+              <Check className="w-5 h-5 text-emerald-600 shrink-0" />
+              <span>{successMsg}</span>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-xs sm:text-sm font-medium">
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Export Section (All 7 Formats with Images) */}
+          <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-bold text-slate-800 text-sm">1. 多格式一键导出（文字 + 诊疗图片同步打包）</h4>
+              <span className="inline-flex items-center text-[11px] bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full font-semibold">
+                <ImageIcon className="w-3 h-3 mr-1" />
+                当前共 {totalImagesCount} 张图片将随文档导出
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              以下任意格式均会将患者档案、四诊处方及**本地存储的舌苔照片/检查单图片**一起完整导出：
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+              <button
+                onClick={() => exportToJson(patients, visits)}
+                className="bg-emerald-700 hover:bg-emerald-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
+              >
+                <FileCode className="w-3.5 h-3.5 shrink-0" />
+                <span>JSON 备份</span>
+              </button>
+              <button
+                onClick={() => exportToDoc(patients, visits)}
+                className="bg-blue-700 hover:bg-blue-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
+              >
+                <FileType2 className="w-3.5 h-3.5 shrink-0" />
+                <span>DOC 文档</span>
+              </button>
+              <button
+                onClick={handleExportDocx}
+                disabled={isExportingDocx}
+                className="bg-sky-700 hover:bg-sky-600 disabled:opacity-60 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
+              >
+                <FileType2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{isExportingDocx ? '生成中...' : 'DOCX 文档'}</span>
+              </button>
+              <button
+                onClick={() => exportToXlsx(patients, visits)}
+                className="bg-green-700 hover:bg-green-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                <span>XLSX 表格</span>
+              </button>
+              <button
+                onClick={() => exportToCsv(patients, visits)}
+                className="bg-amber-700 hover:bg-amber-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                <span>CSV 表格</span>
+              </button>
+              <button
+                onClick={() => exportToMd(patients, visits)}
+                className="bg-teal-700 hover:bg-teal-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
+              >
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span>MD 笔记</span>
+              </button>
+              <button
+                onClick={() => exportToTxt(patients, visits)}
+                className="bg-slate-700 hover:bg-slate-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
+              >
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span>TXT 文本</span>
+              </button>
+              <button
+                onClick={() => exportToHtml(patients, visits)}
+                className="bg-indigo-700 hover:bg-indigo-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
+              >
+                <Globe className="w-3.5 h-3.5 shrink-0" />
+                <span>HTML 病历</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Import Section (All Formats + Images) */}
+          <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
+            <h4 className="font-bold text-slate-800 text-sm">
+              2. 多格式导入恢复（JSON / TXT / MD / DOC / DOCX / XLSX / CSV / HTML）
+            </h4>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              上传以上任意格式的医案文件（或粘贴内容），系统将自动提取文字与文档内嵌的**舌苔/检查单图片**一并导入！
+            </p>
+
+            {/* Import Mode Switch */}
+            <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-xl border border-slate-200 text-xs">
+              <span className="font-semibold text-slate-600 px-1">导入方式：</span>
+              <button
+                type="button"
+                onClick={() => setImportMode('merge')}
+                className={`px-3 py-1 rounded-lg font-bold transition ${
+                  importMode === 'merge'
+                    ? 'bg-emerald-700 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                合并追加（保留现有档案）
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportMode('replace')}
+                className={`px-3 py-1 rounded-lg font-bold transition ${
+                  importMode === 'replace'
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                覆盖恢复（替换全部数据）
+              </button>
+            </div>
+
+            <input
+              type="file"
+              accept=".json,.txt,.md,.doc,.docx,.xlsx,.xls,.csv,.html,.htm"
+              onChange={handleFileUpload}
+              className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 cursor-pointer"
+            />
+            <textarea
+              value={importText}
+              onChange={(e) => {
+                setPendingBinaryResult(null);
+                setImportText(e.target.value);
+              }}
+              placeholder="或在此粘贴 JSON / TXT / Markdown / CSV / HTML 医案文本内容..."
+              className="w-full h-24 bg-white border border-slate-300 rounded-xl p-2.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+            <button
+              onClick={handleImport}
+              disabled={!importText.trim() && !pendingBinaryResult}
+              className="w-full bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-2 shadow-sm"
+            >
+              <Upload className="w-4 h-4" />
+              <span>解析并导入医案与图片数据</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

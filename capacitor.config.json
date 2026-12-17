@@ -1,0 +1,6 @@
+{
+  "appId": "com.tcm.clinic.ehr",
+  "appName": "沐源医话",
+  "webDir": "dist",
+  "bundledWebRuntime": false
+}
