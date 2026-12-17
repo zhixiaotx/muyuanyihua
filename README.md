@@ -129,8 +129,8 @@
 ### 2. GitHub Actions 自动化流水线 (`.github/workflows/deploy.yml`)
 本工作流严格遵循 **“先编译打包并推送到 `gh-pages` 分支 → 再通过 `gh-pages` 分支发布站点”** 的标准路线：
 1. **先打包并推送至 `gh-pages` 分支**：
-   - 监测到 `main` 或 `master` 分支推送后，自动在 Ubuntu 虚拟环境中执行 `npm install` 与 `npm run build` 生成相对路径产物 `dist/`。
-   - 使用 `peaceiris/actions-gh-pages@v3` 自动将 `dist/` 内容提交并推送至仓库的 **`gh-pages` 分支**。
+   - 监测到 `main` 或 `master` 分支推送后，自动在 Ubuntu 虚拟环境中执行 `npm install --legacy-peer-deps` 与 `npm run build` 生成相对路径产物 `dist/`。
+   - 自动写入 `.nojekyll` 并通过原生 Git 提交将 `dist/` 内容直接推送至仓库的 **`gh-pages` 分支**。
 2. **多端桌面与安卓构建推送至 Releases**：
    - 自动在 Windows 虚拟环境中打包生成 `tcm-ehr-windows-x64-portable.zip` 与 `tcm-ehr-windows-x32-portable.zip`。
    - 自动拉取 Android SDK 并利用 Capacitor + Gradle 构建 Android 原生 APK (`app-debug.apk`)。
@@ -145,7 +145,7 @@
 1. 安装 [Node.js（建议 22 / 24 LTS 版本）](https://nodejs.org/)，安装过程一路点“下一步”即可。
 2. 在项目文件夹空白处右键打开终端（Windows 可用 PowerShell / CMD），依次输入下面两条命令：
    ```bash
-   npm install
+   npm install --legacy-peer-deps
    npm run dev
    ```
 3. 看到终端提示 `http://localhost:3000` 后，按住 `Ctrl` 点击链接即可在浏览器看到完整界面！若需打包成可部署到任意服务器的静态文件夹，运行：
@@ -232,7 +232,7 @@
 1. 确保电脑已安装 Node.js 24+、JDK 21 和 [Android Studio](https://developer.android.com/studio)。
 2. 在项目根目录执行：
    ```bash
-   npm install
+   npm install --legacy-peer-deps
    npm run build
    npx cap add android
    npx cap sync android
@@ -295,4 +295,8 @@
 ### 坑 11：GitHub Actions 报错 `Dependencies lock file is not found`
 - **现象**：运行 `build-web-and-gh-pages` 时在 `Set up Node.js` 步骤直接失败，提示找不到 `package-lock.json, npm-shrinkwrap.json, yarn.lock`。
 - **原因**：在工作流 `.github/workflows/deploy.yml` 中启用了 `cache: 'npm'`，该选项强制要求仓库根目录存在 `package-lock.json`，而本项目使用 `bun.lock`。
-- **避坑解法**：移除 `actions/setup-node@v4` 中的 `cache: 'npm'` 配置，同时将 Node.js 升级至 `24`、Android 编译 JDK 升级至 `21`（匹配 Vite 8 与 Capacitor 9 要求），重新推送后即可顺利通过。
+- **避坑解法**：移除 `actions/setup-node` 中的 `cache: 'npm'` 配置，同时将 Node.js 升级至 `24`、Android 编译 JDK 升级至 `21`（匹配 Vite 8 与 Capacitor 9 要求），重新推送后即可顺利通过。
+
+### 坑 12：CI 中 `npm install` 报对等依赖冲突（exit code 1）及 `Node.js 20 is deprecated` 警告
+- **现象**：工作流运行 `npm install` 时因 `esbuild@^0.25.0` 与 `vite@8` 的可选对等依赖版本差异而报错退出（exit code 1），或提示 `actions/checkout@v4`、`actions/setup-node@v4` 的 Node 20 运行时已弃用。
+- **避坑解法**：在 `.github/workflows/deploy.yml` 中统一使用 `npm install --legacy-peer-deps`，并将官方 Action 升级为原生支持 Node 24 的 `actions/checkout@v6`、`actions/setup-node@v6`、`actions/upload-artifact@v6`、`actions/download-artifact@v6`、`actions/setup-java@v5`，同时用原生 Git 推送 `gh-pages` 分支，彻底消除报错与警告。
