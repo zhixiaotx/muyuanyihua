@@ -97,7 +97,7 @@ jobs:
           java-version: '21'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Initialize Capacitor Android Platform
         run: |
@@ -137,7 +137,7 @@ jobs:
           path: release_android
 
       - name: Create GitHub Release and Upload All Artifacts
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             release_desktop/*.zip
