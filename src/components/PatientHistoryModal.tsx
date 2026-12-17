@@ -1,6 +1,31 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Patient, VisitRecord } from '../types';
-import { X, Printer, Calendar, Stethoscope, BookOpen, Clock, Edit3, Image as ImageIcon } from 'lucide-react';
+import {
+  X,
+  Printer,
+  Calendar,
+  Stethoscope,
+  Clock,
+  Edit3,
+  Image as ImageIcon,
+  Download,
+  ChevronDown,
+  FileCode,
+  FileText,
+  FileSpreadsheet,
+  FileType2,
+  Globe,
+} from 'lucide-react';
+import {
+  exportToJson,
+  exportToTxt,
+  exportToMd,
+  exportToDoc,
+  exportToDocx,
+  exportToXlsx,
+  exportToCsv,
+  exportToHtml,
+} from '../utils/exportImport';
 
 interface PatientHistoryModalProps {
   patient: Patient;
@@ -17,46 +42,198 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
   onStartNewVisitForPatient,
   onEditVisit
 }) => {
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const [isExportingDocx, setIsExportingDocx] = useState(false);
+
   const patientVisits = visits
     .filter(v => v.patientId === patient.id)
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+  const patientImagesCount = patientVisits.reduce((sum, v) => sum + (v.images?.length || 0), 0);
+  const singlePatientList = [patient];
 
   const handlePrint = () => {
     window.print();
   };
 
+  const handleExportSingleDocx = async () => {
+    setIsExportingDocx(true);
+    try {
+      await exportToDocx(singlePatientList, patientVisits, patient.name);
+      setIsExportMenuOpen(false);
+    } catch (err) {
+      console.error(err);
+      alert('导出该患者 DOCX 文档失败，请稍后重试。');
+    } finally {
+      setIsExportingDocx(false);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-3xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+      <div className="bg-white rounded-2xl sm:rounded-3xl max-w-4xl w-full max-h-[92vh] sm:max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100">
         {/* Header */}
-        <div className="bg-emerald-900 text-white px-6 py-4 flex items-center justify-between flex-shrink-0">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-800 flex items-center justify-center font-bold text-amber-200">
+        <div className="bg-emerald-900 text-white px-3.5 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-2 flex-shrink-0 relative">
+          <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0 flex-1">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-800 flex items-center justify-center font-bold text-amber-200 shrink-0">
               {patient.name.slice(0, 1)}
             </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <h3 className="text-lg font-bold">{patient.name} 的中医电子医案档案</h3>
-                <span className="text-xs bg-emerald-800 text-amber-200 px-2 py-0.5 rounded-full">
+            <div className="min-w-0">
+              <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+                <h3 className="text-sm sm:text-lg font-bold truncate">{patient.name} 的中医电子医案档案</h3>
+                <span className="text-[11px] sm:text-xs bg-emerald-800 text-amber-200 px-2 py-0.5 rounded-full shrink-0">
                   {patient.gender} · {patient.age}岁
                 </span>
               </div>
-              <p className="text-xs text-emerald-300">
+              <p className="text-[11px] sm:text-xs text-emerald-300 truncate">
                 电话: {patient.phone || '无'} | 建档日期: {patient.firstVisitDate} | 共 {patientVisits.length} 次就诊记录
               </p>
             </div>
           </div>
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0 w-full sm:w-auto justify-end">
             <button
               onClick={handlePrint}
-              className="flex items-center space-x-1 bg-emerald-800 hover:bg-emerald-700 text-emerald-100 px-3 py-2 rounded-xl text-xs font-medium transition border border-emerald-700"
+              className="flex items-center space-x-1 bg-emerald-800 hover:bg-emerald-700 text-emerald-100 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-medium transition border border-emerald-700 whitespace-nowrap"
             >
-              <Printer className="w-4 h-4 text-amber-300" />
+              <Printer className="w-4 h-4 text-amber-300 shrink-0" />
               <span>打印医案</span>
             </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsExportMenuOpen(prev => !prev)}
+                className="flex items-center space-x-1 bg-amber-600 hover:bg-amber-500 text-white px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition shadow-sm whitespace-nowrap"
+                title="导出此患者医案（含图片）"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>导出此患者</span>
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+              </button>
+
+              {isExportMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40 bg-black/35 sm:bg-transparent"
+                    onClick={() => setIsExportMenuOpen(false)}
+                  />
+                  <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-2rem)] max-w-sm sm:left-auto sm:top-auto sm:translate-x-0 sm:translate-y-0 sm:absolute sm:right-0 sm:mt-2 sm:w-80 bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-200 p-3.5 z-50 space-y-2.5 max-h-[85vh] sm:max-h-[70vh] overflow-y-auto">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-2 gap-2">
+                      <span className="text-xs font-bold text-slate-800 truncate">导出 {patient.name} 全部医案</span>
+                      <div className="flex items-center space-x-1.5 shrink-0">
+                        <span className="inline-flex items-center text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-semibold">
+                          <ImageIcon className="w-3 h-3 mr-1" />
+                          含 {patientImagesCount} 图
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIsExportMenuOpen(false)}
+                          className="sm:hidden text-slate-400 hover:text-slate-700 p-0.5 rounded-md"
+                          aria-label="关闭导出菜单"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                      该患者所有就诊记录及舌苔/检查单图片将随文档一并导出：
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          exportToJson(singlePatientList, patientVisits, patient.name);
+                          setIsExportMenuOpen(false);
+                        }}
+                        className="bg-emerald-700 hover:bg-emerald-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
+                      >
+                        <FileCode className="w-3.5 h-3.5 shrink-0" />
+                        <span>JSON 备份</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          exportToDoc(singlePatientList, patientVisits, patient.name);
+                          setIsExportMenuOpen(false);
+                        }}
+                        className="bg-blue-700 hover:bg-blue-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
+                      >
+                        <FileType2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>DOC 文档</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportSingleDocx}
+                        disabled={isExportingDocx}
+                        className="bg-sky-700 hover:bg-sky-600 disabled:opacity-60 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
+                      >
+                        <FileType2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isExportingDocx ? '生成中...' : 'DOCX 文档'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          exportToXlsx(singlePatientList, patientVisits, patient.name);
+                          setIsExportMenuOpen(false);
+                        }}
+                        className="bg-green-700 hover:bg-green-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                        <span>XLSX 表格</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          exportToCsv(singlePatientList, patientVisits, patient.name);
+                          setIsExportMenuOpen(false);
+                        }}
+                        className="bg-amber-700 hover:bg-amber-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                        <span>CSV 表格</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          exportToMd(singlePatientList, patientVisits, patient.name);
+                          setIsExportMenuOpen(false);
+                        }}
+                        className="bg-teal-700 hover:bg-teal-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
+                      >
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <span>MD 笔记</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          exportToTxt(singlePatientList, patientVisits, patient.name);
+                          setIsExportMenuOpen(false);
+                        }}
+                        className="bg-slate-700 hover:bg-slate-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
+                      >
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <span>TXT 文本</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          exportToHtml(singlePatientList, patientVisits, patient.name);
+                          setIsExportMenuOpen(false);
+                        }}
+                        className="bg-indigo-700 hover:bg-indigo-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
+                      >
+                        <Globe className="w-3.5 h-3.5 shrink-0" />
+                        <span>HTML 病历</span>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
             <button
               onClick={onClose}
-              className="text-emerald-300 hover:text-white p-1 rounded-lg transition"
+              className="text-emerald-300 hover:text-white p-1 rounded-lg transition shrink-0"
             >
               <X className="w-6 h-6" />
             </button>
@@ -64,15 +241,15 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
         </div>
 
         {/* Content Body / Timeline */}
-        <div className="p-6 overflow-y-auto flex-1 space-y-6 bg-slate-50">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <h4 className="font-bold text-slate-800 text-sm">诊疗时间轴 (Chronological Medical Record)</h4>
-              <span className="text-xs text-slate-500 bg-slate-200 px-2 py-0.5 rounded-full">支持复诊修改与自定义内容</span>
+        <div className="p-3.5 sm:p-6 overflow-y-auto flex-1 space-y-4 sm:space-y-6 bg-slate-50">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h4 className="font-bold text-slate-800 text-sm">诊疗时间轴</h4>
+              <span className="text-[11px] text-slate-500 bg-slate-200 px-2 py-0.5 rounded-full">支持复诊修改与自定义内容</span>
             </div>
             <button
               onClick={() => onStartNewVisitForPatient(patient.id)}
-              className="bg-emerald-700 hover:bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold transition shadow-sm flex items-center space-x-1"
+              className="bg-emerald-700 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-sm flex items-center space-x-1 whitespace-nowrap"
             >
               <Stethoscope className="w-4 h-4" />
               <span>+ 为此患者添加新复诊</span>
@@ -86,9 +263,9 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
               <p className="text-xs text-slate-400 mt-1">点击上方按钮开始第一次四诊录入。</p>
             </div>
           ) : (
-            <div className="space-y-6">
+            <div className="space-y-4 sm:space-y-6">
               {patientVisits.map((visit) => (
-                <div key={visit.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 relative overflow-hidden">
+                <div key={visit.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 relative overflow-hidden">
                   <div className="absolute top-0 left-0 w-2 h-full bg-emerald-700"></div>
                   
                   {/* Visit Header */}
@@ -147,7 +324,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                           {visit.diagnosis} <span className="text-emerald-800 font-medium">({visit.syndrome})</span>
                         </div>
                       </div>
-                      <div className="text-right">
+                      <div className="sm:text-right">
                         <span className="text-xs text-emerald-700 font-bold uppercase">处方：</span>
                         <div className="text-sm font-bold text-slate-900 mt-0.5">{visit.formulaName} ({visit.dosesCount}剂)</div>
                       </div>

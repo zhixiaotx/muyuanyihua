@@ -12,7 +12,7 @@
 /
 ├── .github/
 │   └── workflows/
-│       └── deploy.yml            # 【GitHub Actions 自动化流水线】CI/CD 构建脚本：代码推送到 main/master 分支时，自动编译打包前端，先推送并部署到 gh-pages 分支；打标签 Tag 时自动生成 Windows x32/x64 桌面便携版压缩包与 Android APK 并推送到 GitHub Releases。
+│       └── deploy.yml            # 【GitHub Actions 自动化流水线】CI/CD 构建脚本：代码推送到 main/master 分支时，自动递增版本号（如 v1.0.1 → v1.0.2）并生成升级日志，打包推送前端至 gh-pages 分支部署网页端，同时自动打包 Windows x32/x64 桌面压缩包与 Android APK 并直接发布到仓库右侧的 GitHub Releases。
 ├── capacitor.config.json         # 【移动端跨平台配置文件】Capacitor 原生打包配置，指定应用包名（com.tcm.clinic.ehr）、应用名（沐源医话）及将 dist 构建产物打包为 Android 原生 APK 的映射规则。
 ├── .env.example                  # 【环境变量模板文件】记录大模型辅助接口密钥配置（如 GEMINI_API_KEY），供开启 AI 智能辨证分析时参考。
 ├── .gitignore                    # 【Git 版本控制忽略清单】配置提交代码时自动忽略 node_modules、dist、.env 等临时产物或敏感文件。
@@ -37,7 +37,7 @@
         ├── PatientSearch.tsx     # 【首页患者检索工作台】支持姓名（全名/模糊）、拼音首字母、手机号、诊断标签秒级即时过滤检索；未找到时提供一键新建档案并立即看诊通道。
         ├── ConsultationForm.tsx  # 【核心四诊开方表单】顶部支持“选择患者”旁直接点击“添加患者”或下拉“+ 添加新患者信息”并保留已输入内容；涵盖望闻问切四诊录入与模块专属“+ 自定义补充内容”；中药处方克数加减；**手机直接拍照/本地导入舌苔照片与检查单**；医生随记与 AI 辨证。
         ├── NewPatientModal.tsx   # 【新建患者档案弹窗】收集患者姓名、性别、年龄、手机号、临床标签、药物过敏史与住址，自动写入本地建档日期并支持自定义保存按钮文案。
-        ├── PatientHistoryModal.tsx # 【历史医案时间轴弹窗】按就诊时间倒序回溯历次看诊过程；支持“修改此医案”功能；直观展示各次就诊四诊、处方、自定义补充内容及**高清查看本地存储的舌苔与检查单照片**；支持一键打印病历。
+        ├── PatientHistoryModal.tsx # 【历史医案时间轴弹窗】按就诊时间倒序回溯历次看诊过程；支持“修改此医案”功能；顶部支持打印与一键导出**该患者专属** JSON/DOC/DOCX/XLSX/CSV/MD/TXT/HTML 全格式含图档案；直观展示四诊、处方、自定义补充及**高清查看舌苔与检查单照片**。
         ├── FormulaLibraryModal.tsx # 【经典方剂参考库弹窗】支持按方剂名、分类、主治症候模糊检索古代传世名方，一键查阅药味与剂量配比。
         ├── BackupRestoreModal.tsx  # 【数据备份与多格式导入导出弹窗】支持一键导出与导入 JSON、DOC、DOCX、XLSX、CSV、Markdown (.md)、TXT 与 HTML 八大格式，舌苔照片与检查单图片全程随文档同步导出与恢复，导出文件名自动带年月日时分秒时间戳。
         └── DeploymentGuideModal.tsx# 【三端软件使用说明书与多端部署指南弹窗】分标签图文详解“软件操作说明书”、“Web 网页端”、“Windows 电脑端（x32/x64）”及“Android 安卓端”的安装、离线运行、看诊操作与防丢备份步骤。
@@ -107,12 +107,12 @@
   2. 点击地址栏右侧 **“安装应用”** 图标并勾选“创建桌面快捷方式”；
   3. 之后双击桌面 **“沐源医话”** 图标即可独立窗口运行，支持 `Ctrl + P` 一键打印病历。
 - **方式二：使用 GitHub Releases 便携压缩包**
-  1. 前往仓库 Releases 下载 `tcm-ehr-windows-x64-portable.zip`（64位）或 `tcm-ehr-windows-x32-portable.zip`（32位）；
+  1. 前往仓库右侧 **Releases** 下载最新版本中的 `muyuan-yihua-v1.0.x-windows-x64-portable.zip`（64位）或 `muyuan-yihua-v1.0.x-windows-x32-portable.zip`（32位）；
   2. 解压至本地磁盘或随身 U 盘，在解压目录启动轻量本地静态服务器（如 `npx serve .`）即可在完全断网的诊室电脑中运行。
 - **安全提醒**：切勿使用清理软件随意清除浏览器站点存储；建议定期点击“数据备份”导出 JSON 或 DOCX/XLSX 归档。
 
 ### 3. Android 安卓端（手机 / 平板）使用说明
-- **安装方式**：在 GitHub Releases 下载 `app-debug.apk` 安装到安卓设备（桌面显示为 **沐源医话**），或用手机浏览器点击“添加到主屏幕”。
+- **安装方式**：在 GitHub Releases 下载最新版的 `muyuan-yihua-v1.0.x-android.apk` 安装到安卓设备（桌面显示为 **沐源医话**），或用手机浏览器点击“添加到主屏幕”。
 - **单手临床操作**：
   1. 手机底部固定 5 个快捷按钮：**检索档案**（自动回到首页并聚焦搜索框）、**新建患者**、**开方看诊**（中心大圆钮）、**经典方剂**、**多端备份**；
   2. 看诊时点击 **“拍照 / 导入图片”** 直接调起手机后置摄像头拍摄舌苔或化验单；
@@ -127,14 +127,16 @@
 - 本项目在 `vite.config.ts` 中明确配置了 `base: './'`，无论部署在根目录还是任意子目录下，打包生成的资源链接均为相对路径，**彻底杜绝部署白屏坑**。
 
 ### 2. GitHub Actions 自动化流水线 (`.github/workflows/deploy.yml`)
-本工作流严格遵循 **“先编译打包并推送到 `gh-pages` 分支 → 再通过 `gh-pages` 分支发布站点”** 的标准路线：
-1. **先打包并推送至 `gh-pages` 分支**：
-   - 监测到 `main` 或 `master` 分支推送后，自动在 Ubuntu 虚拟环境中执行 `npm install --legacy-peer-deps` 与 `npm run build` 生成相对路径产物 `dist/`。
+本工作流严格遵循 **“自动递增版本号 → 打包部署 `gh-pages` → 构建三端安装包并自动生成升级日志发布到 Releases”** 的标准全自动路线：
+1. **自动计算并递增版本号（`prepare-version`）**：
+   - 每次向 `main`/`master` 推送代码或手动触发工作流时，自动读取历史最新 `v1.0.*` 标签并递增小版本号（如 `v1.0.1` → `v1.0.2`），自动注入软件顶部版本徽章与 Android APK 版本号。
+2. **先打包并推送至 `gh-pages` 分支**：
+   - 自动在 Ubuntu 虚拟环境中执行 `npm install --legacy-peer-deps` 与 `npm run build` 生成相对路径产物 `dist/`。
    - 自动写入 `.nojekyll` 并通过原生 Git 提交将 `dist/` 内容直接推送至仓库的 **`gh-pages` 分支**。
-2. **多端桌面与安卓构建推送至 Releases**：
-   - 自动在 Windows 虚拟环境中打包生成 `tcm-ehr-windows-x64-portable.zip` 与 `tcm-ehr-windows-x32-portable.zip`。
-   - 自动拉取 Android SDK 并利用 Capacitor + Gradle 构建 Android 原生 APK (`app-debug.apk`)。
-   - 当您在本地打上版本标签（如 `git tag v1.0.0 && git push origin v1.0.0`）时，流水线会自动创建 **GitHub Release** 并将 Windows 压缩包与 Android APK 上传供全网下载！
+3. **自动打包 Windows / Android 并生成升级日志直发 GitHub Releases**：
+   - 自动在 Windows 虚拟环境中打包生成带版本号的 `muyuan-yihua-v1.0.x-windows-x64-portable.zip` 与 `muyuan-yihua-v1.0.x-windows-x32-portable.zip`。
+   - 自动拉取 Android SDK 并利用 Capacitor + Gradle 构建版本化的 Android 原生 APK（`muyuan-yihua-v1.0.x-android.apk`）。
+   - 打包完成后无需手动打 Tag，流水线会自动汇总两次发布间的提交记录生成中文**升级更新日志（Release Notes）**，自动创建版本 Tag 并将 Windows 压缩包与 Android APK 直接上传发布到仓库右侧的 **Releases** 栏目供用户直接下载！
 
 ---
 

@@ -51,8 +51,13 @@ const escapeHtml = (str: string) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
+const getExportPrefix = (filePrefix?: string) => {
+  const cleaned = (filePrefix || '').trim().replace(/[\\/:*?"<>|]/g, '_');
+  return cleaned ? `沐源医话_${cleaned}` : '沐源医话';
+};
+
 // 1. JSON Export
-export const exportToJson = (patients: Patient[], visits: VisitRecord[]) => {
+export const exportToJson = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
   const data = {
     app: '沐源医话',
     version: '2.0',
@@ -61,11 +66,11 @@ export const exportToJson = (patients: Patient[], visits: VisitRecord[]) => {
     visits,
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
-  triggerDownload(blob, `沐源医话_完整备份_${getDateTimeStamp()}.json`);
+  triggerDownload(blob, `${getExportPrefix(filePrefix)}_完整备份_${getDateTimeStamp()}.json`);
 };
 
 // 2. TXT Export (includes embedded Base64 image data lines)
-export const exportToTxt = (patients: Patient[], visits: VisitRecord[]) => {
+export const exportToTxt = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
   let txt = `【沐源医话 - 中医电子医案完整导出（含诊疗图片）】\n`;
   txt += `导出时间: ${new Date().toLocaleString()}\n`;
   txt += `患者总数: ${patients.length} 位 | 医案总数: ${visits.length} 诊\n\n`;
@@ -105,11 +110,11 @@ export const exportToTxt = (patients: Patient[], visits: VisitRecord[]) => {
   txt += `\n<!--MUYUAN_JSON_START-->\n${JSON.stringify({ patients, visits })}\n<!--MUYUAN_JSON_END-->\n`;
 
   const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
-  triggerDownload(blob, `沐源医话_医案文本含图_${getDateTimeStamp()}.txt`);
+  triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案文本含图_${getDateTimeStamp()}.txt`);
 };
 
 // 3. Markdown Export (.md, embeds Markdown base64 images)
-export const exportToMd = (patients: Patient[], visits: VisitRecord[]) => {
+export const exportToMd = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
   let md = `# 沐源医话 - 中医电子医案档案\n\n`;
   md += `> 导出时间: ${new Date().toLocaleString()} | 患者总数: ${patients.length} | 医案总数: ${visits.length}\n\n`;
 
@@ -150,7 +155,7 @@ export const exportToMd = (patients: Patient[], visits: VisitRecord[]) => {
   md += `\n<!--MUYUAN_JSON_START\n${JSON.stringify({ patients, visits })}\nMUYUAN_JSON_END-->\n`;
 
   const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-  triggerDownload(blob, `沐源医话_医案笔记含图_${getDateTimeStamp()}.md`);
+  triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案笔记含图_${getDateTimeStamp()}.md`);
 };
 
 // Build shared HTML body for HTML & Word DOC export
@@ -207,7 +212,7 @@ const buildRichHtmlBody = (patients: Patient[], visits: VisitRecord[], isWordDoc
 };
 
 // 4. HTML Export
-export const exportToHtml = (patients: Patient[], visits: VisitRecord[]) => {
+export const exportToHtml = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -230,11 +235,11 @@ ${buildRichHtmlBody(patients, visits, false)}
 </html>`;
 
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  triggerDownload(blob, `沐源医话_网页病历含图_${getDateTimeStamp()}.html`);
+  triggerDownload(blob, `${getExportPrefix(filePrefix)}_网页病历含图_${getDateTimeStamp()}.html`);
 };
 
 // 5. DOC Export (Microsoft Word / WPS compatible .doc with embedded images)
-export const exportToDoc = (patients: Patient[], visits: VisitRecord[]) => {
+export const exportToDoc = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
   const docHtml = `<html xmlns:o="urn:schemas-microsoft-com:office:office"
 xmlns:w="urn:schemas-microsoft-com:office:word"
 xmlns="http://www.w3.org/TR/REC-html40">
@@ -266,7 +271,7 @@ ${buildRichHtmlBody(patients, visits, true)}
 </html>`;
 
   const blob = new Blob(['\ufeff', docHtml], { type: 'application/msword;charset=utf-8' });
-  triggerDownload(blob, `沐源医话_Word医案文档含图_${getDateTimeStamp()}.doc`);
+  triggerDownload(blob, `${getExportPrefix(filePrefix)}_Word医案文档含图_${getDateTimeStamp()}.doc`);
 };
 
 // Helper: decode Base64 data URI to Uint8Array and normalize format + dimensions for DOCX ImageRun
@@ -343,7 +348,7 @@ const prepareDocxImage = async (
 };
 
 // 5b. Native DOCX Export (.docx OOXML with embedded binary images)
-export const exportToDocx = async (patients: Patient[], visits: VisitRecord[]) => {
+export const exportToDocx = async (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
   const children: Paragraph[] = [];
   const totalImages = visits.reduce((sum, v) => sum + (v.images?.length || 0), 0);
 
@@ -515,7 +520,7 @@ export const exportToDocx = async (patients: Patient[], visits: VisitRecord[]) =
   });
 
   const blob = await Packer.toBlob(doc);
-  triggerDownload(blob, `沐源医话_Word医案文档含图_${getDateTimeStamp()}.docx`);
+  triggerDownload(blob, `${getExportPrefix(filePrefix)}_Word医案文档含图_${getDateTimeStamp()}.docx`);
 };
 
 // 6. CSV Export (with embedded image data column)
@@ -524,7 +529,7 @@ const escapeCsvCell = (val: string | number | undefined) => {
   return `"${str.replace(/"/g, '""')}"`;
 };
 
-export const exportToCsv = (patients: Patient[], visits: VisitRecord[]) => {
+export const exportToCsv = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
   const headers = [
     '患者ID', '患者姓名', '性别', '年龄', '电话', '标签',
     '医案ID', '就诊日期', '就诊类型', '主诉', '现病史',
@@ -571,11 +576,11 @@ export const exportToCsv = (patients: Patient[], visits: VisitRecord[]) => {
   });
 
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  triggerDownload(blob, `沐源医话_医案表格含图_${getDateTimeStamp()}.csv`);
+  triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案表格含图_${getDateTimeStamp()}.csv`);
 };
 
 // 7. XLSX Export (Multi-sheet Excel workbook with chunked Base64 images to avoid Excel 32,767-char cell limit!)
-export const exportToXlsx = (patients: Patient[], visits: VisitRecord[]) => {
+export const exportToXlsx = (patients: Patient[], visits: VisitRecord[], filePrefix?: string) => {
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: 医案明细
@@ -666,7 +671,7 @@ export const exportToXlsx = (patients: Patient[], visits: VisitRecord[]) => {
 
   const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  triggerDownload(blob, `沐源医话_Excel医案含图_${getDateTimeStamp()}.xlsx`);
+  triggerDownload(blob, `${getExportPrefix(filePrefix)}_Excel医案含图_${getDateTimeStamp()}.xlsx`);
 };
 
 // ======================== IMPORT PARSERS ========================

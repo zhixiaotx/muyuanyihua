@@ -11,8 +11,51 @@ permissions:
   contents: write
 
 jobs:
+  prepare-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.calc.outputs.version }}
+      version_number: ${{ steps.calc.outputs.version_number }}
+      build_number: ${{ steps.calc.outputs.build_number }}
+      prev_tag: ${{ steps.calc.outputs.prev_tag }}
+    steps:
+      - name: Checkout repository with tags
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Calculate auto-increment version
+        id: calc
+        run: |
+          git fetch --tags --force || true
+          BASE_VER=$(node -p "require('./package.json').version")
+          MAJOR_MINOR=$(echo "$BASE_VER" | awk -F. '{print $1"."$2}')
+          PREV_TAG=$(git tag -l "v*" --sort=-v:refname | head -n 1 || true)
+
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            NEXT_TAG="${{ github.ref_name }}"
+            NEXT_NUM="${NEXT_TAG#v}"
+          else
+            LATEST_PATCH_TAG=$(git tag -l "v${MAJOR_MINOR}.*" --sort=-v:refname | head -n 1 || true)
+            if [[ -n "$LATEST_PATCH_TAG" ]]; then
+              LAST_PATCH=$(echo "$LATEST_PATCH_TAG" | awk -F. '{print $NF}' | tr -dc '0-9')
+              NEXT_PATCH=$(( ${LAST_PATCH:-0} + 1 ))
+            else
+              NEXT_PATCH=1
+            fi
+            NEXT_NUM="${MAJOR_MINOR}.${NEXT_PATCH}"
+            NEXT_TAG="v${NEXT_NUM}"
+          fi
+
+          echo "version=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_number=${NEXT_NUM}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "prev_tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Auto Version: ${NEXT_TAG} (prev: ${PREV_TAG:-none}, build: ${{ github.run_number }})"
+
   build-web-and-gh-pages:
     runs-on: ubuntu-latest
+    needs: prepare-version
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -29,6 +72,7 @@ jobs:
         run: npm run build
         env:
           VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY }}
+          VITE_APP_VERSION: ${{ needs.prepare-version.outputs.version }}
 
       - name: Deploy dist to gh-pages branch
         run: |
@@ -38,13 +82,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -m "Deploy to gh-pages (${{ github.sha }})"
+          git commit -m "Deploy ${{ needs.prepare-version.outputs.version }} to gh-pages (${{ github.sha }})"
           git branch -M gh-pages
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages
 
   build-desktop-releases:
     runs-on: windows-latest
-    needs: build-web-and-gh-pages
+    needs: [prepare-version, build-web-and-gh-pages]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -59,12 +103,16 @@ jobs:
 
       - name: Build web dist
         run: npm run build
+        env:
+          VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY }}
+          VITE_APP_VERSION: ${{ needs.prepare-version.outputs.version }}
 
       - name: Package Windows Portable Zips (x32 / x64)
         run: |
           New-Item -ItemType Directory -Force -Path release_builds | Out-Null
-          Compress-Archive -Path dist\* -DestinationPath release_builds\tcm-ehr-windows-x64-portable.zip -Force
-          Compress-Archive -Path dist\* -DestinationPath release_builds\tcm-ehr-windows-x32-portable.zip -Force
+          $ver = "${{ needs.prepare-version.outputs.version }}"
+          Compress-Archive -Path dist\* -DestinationPath "release_builds\muyuan-yihua-$ver-windows-x64-portable.zip" -Force
+          Compress-Archive -Path dist\* -DestinationPath "release_builds\muyuan-yihua-$ver-windows-x32-portable.zip" -Force
 
       - name: Upload Desktop Artifacts
         uses: actions/upload-artifact@v6
@@ -74,7 +122,7 @@ jobs:
 
   build-android-apk:
     runs-on: ubuntu-latest
-    needs: build-web-and-gh-pages
+    needs: [prepare-version, build-web-and-gh-pages]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -89,6 +137,9 @@ jobs:
 
       - name: Build web dist
         run: npm run build
+        env:
+          VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY }}
+          VITE_APP_VERSION: ${{ needs.prepare-version.outputs.version }}
 
       - name: Set up Java JDK 21
         uses: actions/setup-java@v5
@@ -99,10 +150,14 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Initialize Capacitor Android Platform
+      - name: Initialize Capacitor Android Platform & Inject Version
         run: |
           npx cap add android || true
           npx cap sync android
+          if [ -f android/app/build.gradle ]; then
+            sed -i 's/versionCode [0-9]\+/versionCode ${{ needs.prepare-version.outputs.build_number }}/' android/app/build.gradle
+            sed -i 's/versionName "[^"]*"/versionName "${{ needs.prepare-version.outputs.version_number }}"/' android/app/build.gradle
+          fi
 
       - name: Build Android Debug APK with Gradle
         run: |
@@ -110,19 +165,25 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
+      - name: Prepare Versioned APK
+        run: |
+          mkdir -p release_android
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release_android/muyuan-yihua-${{ needs.prepare-version.outputs.version }}-android.apk"
+
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v6
         with:
           name: android-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: release_android/*.apk
 
   github-release:
     runs-on: ubuntu-latest
-    needs: [build-desktop-releases, build-android-apk]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [prepare-version, build-desktop-releases, build-android-apk]
     steps:
-      - name: Checkout repository
+      - name: Checkout repository with history
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Download Desktop Artifacts
         uses: actions/download-artifact@v6
@@ -136,9 +197,48 @@ jobs:
           name: android-apk
           path: release_android
 
+      - name: Generate Release & Upgrade Notes
+        run: |
+          git fetch --tags --force || true
+          VERSION="${{ needs.prepare-version.outputs.version }}"
+          PREV_TAG="${{ needs.prepare-version.outputs.prev_tag }}"
+          BUILD_TIME=$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S (UTC+8)')
+
+          if [[ -n "$PREV_TAG" ]] && git rev-parse "$PREV_TAG" >/dev/null 2>&1; then
+            COMMIT_LOG=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (\`%h\`)" | head -n 20)
+          else
+            COMMIT_LOG=$(git log -n 10 --no-merges --pretty=format:"- %s (\`%h\`)" )
+          fi
+
+          if [[ -z "$COMMIT_LOG" ]]; then
+            COMMIT_LOG="- 常规版本构建与多端适配同步更新"
+          fi
+
+          cat <<EOF > release_notes.md
+          ## 🌿 沐源医话 ${VERSION} 自动构建发布
+
+          - **版本号**：\`${VERSION}\`（上个版本：\`${PREV_TAG:-首次发布}\`）
+          - **构建时间**：${BUILD_TIME}
+
+          ### ✨ 本次升级更新内容
+          ${COMMIT_LOG}
+
+          ### 📦 全平台安装包说明
+          1. **Android 安卓手机/平板**：下载 \`muyuan-yihua-${VERSION}-android.apk\` 安装即可离线看诊与拍照留档。
+          2. **Windows 64位电脑**：下载 \`muyuan-yihua-${VERSION}-windows-x64-portable.zip\` 解压使用。
+          3. **Windows 32位老旧电脑**：下载 \`muyuan-yihua-${VERSION}-windows-x32-portable.zip\` 解压使用。
+
+          > 💡 提示：本系统采用本地优先架构，升级或重装前建议在软件内点击「数据备份」导出 JSON 备份文件以防数据丢失。
+          EOF
+
       - name: Create GitHub Release and Upload All Artifacts
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ needs.prepare-version.outputs.version }}
+          name: 沐源医话 ${{ needs.prepare-version.outputs.version }}
+          body_path: release_notes.md
+          generate_release_notes: true
+          make_latest: true
           files: |
             release_desktop/*.zip
             release_android/*.apk

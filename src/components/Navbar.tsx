@@ -26,7 +26,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="min-w-0">
             <div className="flex items-center space-x-1.5 sm:space-x-2">
               <h1 className="text-base sm:text-xl font-bold tracking-wider text-amber-100 whitespace-nowrap">沐源医话</h1>
-              <span className="text-[10px] sm:text-xs bg-emerald-800 text-amber-200 px-1.5 sm:px-2 py-0.5 rounded-full border border-emerald-700 shrink-0 whitespace-nowrap">中医师版</span>
+              <span className="text-[10px] sm:text-xs bg-emerald-800 text-amber-200 px-1.5 sm:px-2 py-0.5 rounded-full border border-emerald-700 shrink-0 whitespace-nowrap">
+                <span className="hidden min-[380px]:inline">中医师版 </span>{import.meta.env.VITE_APP_VERSION || 'v1.0.0'}
+              </span>
             </div>
             <p className="text-[11px] sm:text-xs text-emerald-300 truncate hidden sm:block">极速检索 · 结构化四诊 · 离线全平台</p>
           </div>
