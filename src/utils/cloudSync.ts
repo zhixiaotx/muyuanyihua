@@ -1,0 +1,974 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import {
+  CloudSyncConfig,
+  Patient,
+  SyncLogEntry,
+  SyncProvider,
+  TombstoneRecord,
+  VisitRecord,
+} from '../types';
+import {
+  appendSyncLog,
+  createLocalSnapshot,
+  saveCloudSyncConfig,
+} from './storageEngine';
+import {
+  CleanExportVisitRecord,
+  normalizeVisitRecord,
+  toCleanExportVisit,
+} from './exportImport';
+
+export interface SyncBundlePayload {
+  schema: 'muyuan-sync-v2';
+  exportedAt: number;
+  deviceId: string;
+  patients: Patient[];
+  visits: VisitRecord[];
+  tombstones: TombstoneRecord[];
+}
+
+interface SerializedSyncBundlePayload {
+  schema: 'muyuan-sync-v2';
+  exportedAt: number;
+  deviceId: string;
+  patients: Patient[];
+  visits: CleanExportVisitRecord[];
+  tombstones: TombstoneRecord[];
+}
+
+interface E2EEEnvelope {
+  format: 'muyuan-e2ee-v1';
+  kdf: 'PBKDF2-SHA256';
+  iterations: number;
+  salt: string;
+  iv: string;
+  ciphertext: string;
+}
+
+export interface SyncExecutionResult {
+  success: boolean;
+  patients: Patient[];
+  visits: VisitRecord[];
+  tombstones: TombstoneRecord[];
+  changedLocal: boolean;
+  uploadedRemote: boolean;
+  message: string;
+  details: string;
+  updatedConfig: CloudSyncConfig;
+  logEntry: SyncLogEntry;
+}
+
+interface HttpResult {
+  ok: boolean;
+  status: number;
+  text: string;
+}
+
+const SYNC_FILENAME_PLAIN = 'muyuan-ehr-sync.json';
+const SYNC_FILENAME_ENC = 'muyuan-ehr-sync.enc.json';
+
+const isSafeHttpUrl = (rawUrl: string): boolean => {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
+
+const applyOptionalCorsProxy = (targetUrl: string, corsProxyUrl?: string): string => {
+  if (Capacitor.isNativePlatform()) {
+    return targetUrl;
+  }
+  const proxy = (corsProxyUrl || '').trim();
+  if (!proxy || !isSafeHttpUrl(proxy)) {
+    return targetUrl;
+  }
+  if (proxy.includes('{url}')) {
+    return proxy.replace('{url}', encodeURIComponent(targetUrl));
+  }
+  if (proxy.endsWith('=') || proxy.endsWith('?')) {
+    return `${proxy}${encodeURIComponent(targetUrl)}`;
+  }
+  return `${proxy.replace(/\/+$/, '')}/${targetUrl}`;
+};
+
+const crossPlatformRequest = async (options: {
+  url: string;
+  method: string;
+  headers?: Record<string, string>;
+  body?: string;
+  corsProxyUrl?: string;
+}): Promise<HttpResult> => {
+  if (!isSafeHttpUrl(options.url)) {
+    throw new Error('服务器地址必须以 https:// 或 http:// 开头');
+  }
+
+  const finalUrl = applyOptionalCorsProxy(options.url, options.corsProxyUrl);
+
+  if (Capacitor.isNativePlatform()) {
+    const res = await CapacitorHttp.request({
+      url: options.url,
+      method: options.method.toUpperCase(),
+      headers: options.headers || {},
+      data: options.body,
+      responseType: 'text',
+      connectTimeout: 15000,
+      readTimeout: 45000,
+    });
+    const text =
+      typeof res.data === 'string'
+        ? res.data
+        : res.data == null
+          ? ''
+          : JSON.stringify(res.data);
+    return {
+      ok: res.status >= 200 && res.status < 300,
+      status: res.status,
+      text,
+    };
+  }
+
+  try {
+    const res = await fetch(finalUrl, {
+      method: options.method.toUpperCase(),
+      headers: options.headers,
+      body: options.body,
+    });
+    const text = await res.text();
+    return {
+      ok: res.ok,
+      status: res.status,
+      text,
+    };
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(
+        '网页端请求被浏览器跨域 (CORS) 拦截。请确认网盘开启了 CORS 跨域允许、填写 Web CORS 代理地址，或直接使用安卓 APK / 桌面客户端同步（原生零跨域限制）。'
+      );
+    }
+    throw err;
+  }
+};
+
+// ==================== Base64 / UTF-8 / SHA-256 工具 ====================
+
+const uint8ToBase64 = (bytes: Uint8Array): string => {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+};
+
+const base64ToUint8 = (base64: string): Uint8Array => {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+};
+
+const utf8Base64 = (str: string): string => {
+  const bytes = new TextEncoder().encode(str);
+  return uint8ToBase64(bytes);
+};
+
+const toHex = (buffer: ArrayBuffer | Uint8Array): string => {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+};
+
+const sha256Hex = async (input: string | Uint8Array): Promise<string> => {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const data = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+    const digest = await crypto.subtle.digest('SHA-256', data as BufferSource);
+    return toHex(digest);
+  }
+  const str = typeof input === 'string' ? input : new TextDecoder().decode(input);
+  let hash = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+};
+
+const hmacSha256 = async (key: Uint8Array | ArrayBuffer, data: string): Promise<ArrayBuffer> => {
+  const rawKey = key instanceof Uint8Array ? key : new Uint8Array(key);
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    rawKey as BufferSource,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  return crypto.subtle.sign('HMAC', cryptoKey, new TextEncoder().encode(data));
+};
+
+// ==================== Moodiary 风格端到端加密 (AES-256-GCM) ====================
+
+const deriveAesKey = async (
+  passphrase: string,
+  salt: Uint8Array,
+  iterations = 100000
+): Promise<CryptoKey> => {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error('当前环境不支持 WebCrypto 加密接口（需在 HTTPS / localhost 或安卓 APK 中运行）');
+  }
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(passphrase),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: salt as BufferSource,
+      iterations,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+};
+
+const encryptBundleText = async (plainText: string, passphrase: string): Promise<string> => {
+  if (!passphrase || passphrase.length < 4) {
+    throw new Error('端到端加密密钥至少需要 4 个字符');
+  }
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveAesKey(passphrase, salt, 100000);
+  const encrypted = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource },
+    key,
+    new TextEncoder().encode(plainText)
+  );
+  const envelope: E2EEEnvelope = {
+    format: 'muyuan-e2ee-v1',
+    kdf: 'PBKDF2-SHA256',
+    iterations: 100000,
+    salt: uint8ToBase64(salt),
+    iv: uint8ToBase64(iv),
+    ciphertext: uint8ToBase64(new Uint8Array(encrypted)),
+  };
+  return JSON.stringify(envelope);
+};
+
+const decryptBundleText = async (rawText: string, passphrase: string): Promise<SyncBundlePayload> => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new Error('云端同步文件格式损坏，无法解析为 JSON');
+  }
+
+  if (
+    parsed &&
+    typeof parsed === 'object' &&
+    (parsed as E2EEEnvelope).format === 'muyuan-e2ee-v1'
+  ) {
+    if (!passphrase) {
+      throw new Error('云端数据已开启端到端加密，请先开启并输入正确的 E2EE 解密密码');
+    }
+    const env = parsed as E2EEEnvelope;
+    try {
+      const salt = base64ToUint8(env.salt);
+      const iv = base64ToUint8(env.iv);
+      const ciphertext = base64ToUint8(env.ciphertext);
+      const key = await deriveAesKey(passphrase, salt, env.iterations || 100000);
+      const decrypted = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: iv as BufferSource },
+        key,
+        ciphertext as BufferSource
+      );
+      const decoded = new TextDecoder().decode(decrypted);
+      parsed = JSON.parse(decoded);
+    } catch {
+      throw new Error('端到端解密失败：加密密钥不正确或云端密文已损坏');
+    }
+  }
+
+  const obj = parsed as Partial<SyncBundlePayload>;
+  if (!obj || !Array.isArray(obj.patients) || !Array.isArray(obj.visits)) {
+    throw new Error('云端数据缺少患者或医案数组结构');
+  }
+
+  return {
+    schema: 'muyuan-sync-v2',
+    exportedAt: obj.exportedAt || Date.now(),
+    deviceId: obj.deviceId || 'remote',
+    patients: obj.patients,
+    visits: obj.visits.map(normalizeVisitRecord),
+    tombstones: Array.isArray(obj.tombstones) ? obj.tombstones : [],
+  };
+};
+
+// ==================== WebDAV 适配器 ====================
+
+const buildWebDAVUrls = (config: CloudSyncConfig, fileName: string) => {
+  const baseUrl = config.webdav.url.trim().replace(/\/+$/, '');
+  const cleanFolder = (config.webdav.remotePath || '/muyuan-ehr')
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+  const dirUrl = cleanFolder ? `${baseUrl}/${cleanFolder}` : baseUrl;
+  const fileUrl = `${dirUrl}/${fileName}`;
+  const authHeader = `Basic ${utf8Base64(`${config.webdav.username}:${config.webdav.password}`)}`;
+  return { baseUrl, cleanFolder, dirUrl, fileUrl, authHeader };
+};
+
+const ensureWebDAVDirectory = async (config: CloudSyncConfig): Promise<void> => {
+  const { baseUrl, cleanFolder, authHeader } = buildWebDAVUrls(config, SYNC_FILENAME_PLAIN);
+  if (!cleanFolder) return;
+
+  const segments = cleanFolder.split('/').filter(Boolean);
+  let currentPath = baseUrl;
+  for (const seg of segments) {
+    currentPath = `${currentPath}/${encodeURIComponent(seg)}`;
+    const res = await crossPlatformRequest({
+      url: currentPath,
+      method: 'MKCOL',
+      headers: {
+        Authorization: authHeader,
+      },
+      corsProxyUrl: config.webdav.corsProxyUrl,
+    });
+    // 201 Created, 405 Method Not Allowed (already exists), 301/409 ok
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`WebDAV 认证失败 (${res.status})，请检查账号或应用专用密码`);
+    }
+  }
+};
+
+const testWebDAV = async (config: CloudSyncConfig): Promise<string> => {
+  if (!config.webdav.url.trim() || !config.webdav.username.trim() || !config.webdav.password) {
+    throw new Error('请填写完整的 WebDAV 服务器地址、用户名及应用密码');
+  }
+  const { dirUrl, baseUrl, authHeader } = buildWebDAVUrls(config, SYNC_FILENAME_PLAIN);
+
+  const probe = await crossPlatformRequest({
+    url: baseUrl,
+    method: 'PROPFIND',
+    headers: {
+      Authorization: authHeader,
+      Depth: '0',
+    },
+    corsProxyUrl: config.webdav.corsProxyUrl,
+  });
+
+  if (probe.status === 401 || probe.status === 403) {
+    throw new Error(`WebDAV 登录鉴权失败（HTTP ${probe.status}），坚果云用户请使用“应用专用密码”`);
+  }
+  if (!probe.ok && probe.status !== 207) {
+    throw new Error(`WebDAV 服务响应异常（HTTP ${probe.status}）`);
+  }
+
+  await ensureWebDAVDirectory(config);
+  return `WebDAV 连接成功，同步目录就绪：${dirUrl}`;
+};
+
+const pullWebDAV = async (config: CloudSyncConfig): Promise<SyncBundlePayload | null> => {
+  const candidates = config.e2eeEnabled
+    ? [SYNC_FILENAME_ENC, SYNC_FILENAME_PLAIN]
+    : [SYNC_FILENAME_PLAIN, SYNC_FILENAME_ENC];
+
+  for (const fname of candidates) {
+    const { fileUrl, authHeader } = buildWebDAVUrls(config, fname);
+    const res = await crossPlatformRequest({
+      url: fileUrl,
+      method: 'GET',
+      headers: {
+        Authorization: authHeader,
+      },
+      corsProxyUrl: config.webdav.corsProxyUrl,
+    });
+
+    if (res.status === 404) {
+      continue;
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`WebDAV 鉴权失败（HTTP ${res.status}）`);
+    }
+    if (!res.ok) {
+      throw new Error(`读取 WebDAV 云端备份失败（HTTP ${res.status}）`);
+    }
+    if (!res.text.trim()) {
+      return null;
+    }
+    return decryptBundleText(res.text, config.e2eePassphrase);
+  }
+
+  return null;
+};
+
+const pushWebDAV = async (config: CloudSyncConfig, payloadText: string): Promise<void> => {
+  await ensureWebDAVDirectory(config);
+  const fileName = config.e2eeEnabled ? SYNC_FILENAME_ENC : SYNC_FILENAME_PLAIN;
+  const { fileUrl, authHeader } = buildWebDAVUrls(config, fileName);
+
+  const res = await crossPlatformRequest({
+    url: fileUrl,
+    method: 'PUT',
+    headers: {
+      Authorization: authHeader,
+      'Content-Type': 'application/json; charset=utf-8',
+    },
+    body: payloadText,
+    corsProxyUrl: config.webdav.corsProxyUrl,
+  });
+
+  if (!res.ok && res.status !== 201 && res.status !== 204) {
+    throw new Error(`写入 WebDAV 失败（HTTP ${res.status}）`);
+  }
+};
+
+// ==================== S3 / MinIO / R2 / OSS AWS4-HMAC-SHA256 适配器 ====================
+
+const encodeRfc3986 = (str: string): string =>
+  encodeURIComponent(str).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+const buildS3Target = (config: CloudSyncConfig, objectKey: string) => {
+  const endpointRaw = config.s3.endpoint.trim().replace(/\/+$/, '');
+  if (!isSafeHttpUrl(endpointRaw)) {
+    throw new Error('S3 / MinIO Endpoint 地址无效');
+  }
+  const parsedEndpoint = new URL(endpointRaw);
+  const cleanBucket = config.s3.bucket.trim();
+  const cleanPrefix = (config.s3.prefix || '').trim().replace(/^\/+|\/+$/g, '');
+  const fullKey = cleanPrefix ? `${cleanPrefix}/${objectKey}` : objectKey;
+  const encodedKey = fullKey
+    .split('/')
+    .map((seg) => encodeRfc3986(seg))
+    .join('/');
+
+  const basePath = parsedEndpoint.pathname.replace(/\/+$/, '');
+  let host = parsedEndpoint.host;
+  let canonicalUri = '';
+
+  if (config.s3.forcePathStyle) {
+    canonicalUri = `${basePath}/${encodeRfc3986(cleanBucket)}/${encodedKey}`;
+  } else {
+    host = `${cleanBucket}.${parsedEndpoint.host}`;
+    canonicalUri = `${basePath}/${encodedKey}`;
+  }
+
+  const finalUrl = `${parsedEndpoint.protocol}//${host}${canonicalUri}`;
+  return {
+    finalUrl,
+    host,
+    canonicalUri,
+    region: config.s3.region.trim() || 'us-east-1',
+  };
+};
+
+const signS3Request = async (options: {
+  config: CloudSyncConfig;
+  method: string;
+  objectKey: string;
+  bodyText?: string;
+  contentType?: string;
+}): Promise<{ url: string; headers: Record<string, string> }> => {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error('当前环境不支持 WebCrypto，无法生成 S3 SigV4 签名');
+  }
+
+  const { config, method, objectKey, bodyText, contentType } = options;
+  const { finalUrl, host, canonicalUri, region } = buildS3Target(config, objectKey);
+
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const payloadHash = await sha256Hex(bodyText || '');
+
+  const headerPairs: [string, string][] = [
+    ['host', host],
+    ['x-amz-content-sha256', payloadHash],
+    ['x-amz-date', amzDate],
+  ];
+  if (contentType) {
+    headerPairs.push(['content-type', contentType]);
+  }
+  headerPairs.sort((a, b) => a[0].localeCompare(b[0]));
+
+  const canonicalHeaders = headerPairs.map(([k, v]) => `${k}:${v}\n`).join('');
+  const signedHeaders = headerPairs.map(([k]) => k).join(';');
+
+  const canonicalRequest = [
+    method.toUpperCase(),
+    canonicalUri,
+    '', // canonical query string
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    await sha256Hex(canonicalRequest),
+  ].join('\n');
+
+  const kDate = await hmacSha256(
+    new TextEncoder().encode(`AWS4${config.s3.secretAccessKey}`),
+    dateStamp
+  );
+  const kRegion = await hmacSha256(kDate, region);
+  const kService = await hmacSha256(kRegion, 's3');
+  const kSigning = await hmacSha256(kService, 'aws4_request');
+  const signature = toHex(await hmacSha256(kSigning, stringToSign));
+
+  const authorization = `AWS4-HMAC-SHA256 Credential=${config.s3.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  const outHeaders: Record<string, string> = {
+    Authorization: authorization,
+    'x-amz-date': amzDate,
+    'x-amz-content-sha256': payloadHash,
+  };
+  if (contentType) {
+    outHeaders['Content-Type'] = contentType;
+  }
+
+  return { url: finalUrl, headers: outHeaders };
+};
+
+const testS3 = async (config: CloudSyncConfig): Promise<string> => {
+  const s3 = config.s3;
+  if (!s3.endpoint.trim() || !s3.bucket.trim() || !s3.accessKeyId.trim() || !s3.secretAccessKey) {
+    throw new Error('请填写完整的 S3 Endpoint、Bucket、AccessKey 和 SecretKey');
+  }
+  const objectKey = config.e2eeEnabled ? SYNC_FILENAME_ENC : SYNC_FILENAME_PLAIN;
+  const signed = await signS3Request({ config, method: 'GET', objectKey });
+  const res = await crossPlatformRequest({
+    url: signed.url,
+    method: 'GET',
+    headers: signed.headers,
+    corsProxyUrl: s3.corsProxyUrl,
+  });
+
+  if (res.status === 403 || res.status === 401) {
+    throw new Error(`S3 签名或密钥验证失败（HTTP ${res.status}）`);
+  }
+  if (res.status === 404) {
+    return `S3 存储桶连接成功（桶 ${s3.bucket} 尚无同步文件，首次同步将自动创建）`;
+  }
+  if (!res.ok) {
+    throw new Error(`S3 服务响应异常（HTTP ${res.status}）`);
+  }
+  return `S3 存储桶连接成功，已检测到云端医案同步文件`;
+};
+
+const pullS3 = async (config: CloudSyncConfig): Promise<SyncBundlePayload | null> => {
+  const candidates = config.e2eeEnabled
+    ? [SYNC_FILENAME_ENC, SYNC_FILENAME_PLAIN]
+    : [SYNC_FILENAME_PLAIN, SYNC_FILENAME_ENC];
+
+  for (const keyName of candidates) {
+    const signed = await signS3Request({ config, method: 'GET', objectKey: keyName });
+    const res = await crossPlatformRequest({
+      url: signed.url,
+      method: 'GET',
+      headers: signed.headers,
+      corsProxyUrl: config.s3.corsProxyUrl,
+    });
+
+    if (res.status === 404) continue;
+    if (res.status === 403 || res.status === 401) {
+      throw new Error(`S3 鉴权失败（HTTP ${res.status}）`);
+    }
+    if (!res.ok) {
+      throw new Error(`读取 S3 云端备份失败（HTTP ${res.status}）`);
+    }
+    if (!res.text.trim()) return null;
+    return decryptBundleText(res.text, config.e2eePassphrase);
+  }
+  return null;
+};
+
+const pushS3 = async (config: CloudSyncConfig, payloadText: string): Promise<void> => {
+  const objectKey = config.e2eeEnabled ? SYNC_FILENAME_ENC : SYNC_FILENAME_PLAIN;
+  const signed = await signS3Request({
+    config,
+    method: 'PUT',
+    objectKey,
+    bodyText: payloadText,
+    contentType: 'application/json; charset=utf-8',
+  });
+
+  const res = await crossPlatformRequest({
+    url: signed.url,
+    method: 'PUT',
+    headers: signed.headers,
+    body: payloadText,
+    corsProxyUrl: config.s3.corsProxyUrl,
+  });
+
+  if (!res.ok && res.status !== 204) {
+    throw new Error(`上传到 S3 失败（HTTP ${res.status}）`);
+  }
+};
+
+// ==================== Moodiary 风格双向增量合并算法 ====================
+
+export const mergeSyncDatasets = (
+  local: { patients: Patient[]; visits: VisitRecord[]; tombstones: TombstoneRecord[] },
+  remote: { patients: Patient[]; visits: VisitRecord[]; tombstones: TombstoneRecord[] }
+): {
+  patients: Patient[];
+  visits: VisitRecord[];
+  tombstones: TombstoneRecord[];
+  changedLocal: boolean;
+  needsUpload: boolean;
+  summaryText: string;
+} => {
+  const tombstoneMap = new Map<string, TombstoneRecord>();
+  for (const t of [...local.tombstones, ...remote.tombstones]) {
+    const prev = tombstoneMap.get(t.id);
+    if (!prev || t.deletedAt > prev.deletedAt) {
+      tombstoneMap.set(t.id, t);
+    }
+  }
+
+  let addedPatients = 0;
+  let updatedPatients = 0;
+  let deletedPatients = 0;
+
+  const localPatientMap = new Map(local.patients.map((p) => [p.id, p]));
+  const remotePatientMap = new Map(remote.patients.map((p) => [p.id, p]));
+  const allPatientIds = new Set([...localPatientMap.keys(), ...remotePatientMap.keys()]);
+  const mergedPatients: Patient[] = [];
+
+  for (const pid of allPatientIds) {
+    const lp = localPatientMap.get(pid);
+    const rp = remotePatientMap.get(pid);
+    const tomb = tombstoneMap.get(`patient:${pid}`);
+
+    let chosen: Patient | undefined;
+    if (lp && rp) {
+      chosen = (rp.updatedAt || 0) > (lp.updatedAt || 0) ? rp : lp;
+      if ((rp.updatedAt || 0) > (lp.updatedAt || 0)) updatedPatients++;
+    } else if (rp) {
+      chosen = rp;
+      if (!tomb || tomb.deletedAt <= (rp.updatedAt || 0)) {
+        addedPatients++;
+      }
+    } else if (lp) {
+      chosen = lp;
+    }
+
+    if (chosen) {
+      if (tomb && tomb.deletedAt > (chosen.updatedAt || 0)) {
+        if (lp) deletedPatients++;
+        continue;
+      }
+      mergedPatients.push(chosen);
+    }
+  }
+
+  let addedVisits = 0;
+  let updatedVisits = 0;
+  let deletedVisits = 0;
+
+  const validPatientIds = new Set(mergedPatients.map((p) => p.id));
+  const localVisitMap = new Map(local.visits.map((v) => [v.id, v]));
+  const remoteVisitMap = new Map(remote.visits.map((v) => [v.id, v]));
+  const allVisitIds = new Set([...localVisitMap.keys(), ...remoteVisitMap.keys()]);
+  const mergedVisits: VisitRecord[] = [];
+
+  for (const vid of allVisitIds) {
+    const lv = localVisitMap.get(vid);
+    const rv = remoteVisitMap.get(vid);
+    const tomb = tombstoneMap.get(`visit:${vid}`);
+
+    let chosen: VisitRecord | undefined;
+    if (lv && rv) {
+      chosen = (rv.updatedAt || 0) > (lv.updatedAt || 0) ? rv : lv;
+      if ((rv.updatedAt || 0) > (lv.updatedAt || 0)) updatedVisits++;
+    } else if (rv) {
+      chosen = rv;
+      if (!tomb || tomb.deletedAt <= (rv.updatedAt || 0)) {
+        addedVisits++;
+      }
+    } else if (lv) {
+      chosen = lv;
+    }
+
+    if (chosen) {
+      if (tomb && tomb.deletedAt > (chosen.updatedAt || 0)) {
+        if (lv) deletedVisits++;
+        continue;
+      }
+      if (!validPatientIds.has(chosen.patientId)) {
+        const ptTomb = tombstoneMap.get(`patient:${chosen.patientId}`);
+        if (ptTomb && ptTomb.deletedAt > (chosen.updatedAt || 0)) {
+          if (lv) deletedVisits++;
+          continue;
+        }
+      }
+      mergedVisits.push(normalizeVisitRecord(chosen));
+    }
+  }
+
+  mergedPatients.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  mergedVisits.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const mergedTombstones = Array.from(tombstoneMap.values());
+
+  const changedLocal =
+    addedPatients > 0 ||
+    updatedPatients > 0 ||
+    deletedPatients > 0 ||
+    addedVisits > 0 ||
+    updatedVisits > 0 ||
+    deletedVisits > 0 ||
+    mergedTombstones.length !== local.tombstones.length;
+
+  const remoteFingerprint = JSON.stringify({
+    p: remote.patients.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+    v: remote.visits.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+    t: remote.tombstones.map((x) => `${x.id}:${x.deletedAt}`).sort(),
+  });
+  const mergedFingerprint = JSON.stringify({
+    p: mergedPatients.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+    v: mergedVisits.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+    t: mergedTombstones.map((x) => `${x.id}:${x.deletedAt}`).sort(),
+  });
+
+  const needsUpload = remoteFingerprint !== mergedFingerprint;
+
+  const parts: string[] = [];
+  if (addedPatients > 0) parts.push(`新增患者 ${addedPatients} 位`);
+  if (updatedPatients > 0) parts.push(`更新患者 ${updatedPatients} 位`);
+  if (deletedPatients > 0) parts.push(`同步删除患者 ${deletedPatients} 位`);
+  if (addedVisits > 0) parts.push(`新增医案 ${addedVisits} 条`);
+  if (updatedVisits > 0) parts.push(`更新医案 ${updatedVisits} 条`);
+  if (deletedVisits > 0) parts.push(`同步删除医案 ${deletedVisits} 条`);
+  const summaryText = parts.length > 0 ? parts.join('、') : '本地与云端数据完全一致';
+
+  return {
+    patients: mergedPatients,
+    visits: mergedVisits,
+    tombstones: mergedTombstones,
+    changedLocal,
+    needsUpload,
+    summaryText,
+  };
+};
+
+// ==================== 对外暴露的高层同步方法 ====================
+
+export const testCloudConnection = async (
+  config: CloudSyncConfig
+): Promise<{ ok: boolean; message: string; logEntry: SyncLogEntry }> => {
+  const provider: SyncProvider = config.provider;
+  try {
+    const msg =
+      provider === 'webdav' ? await testWebDAV(config) : await testS3(config);
+    const logEntry: SyncLogEntry = {
+      id: `log-${Date.now()}`,
+      timestamp: Date.now(),
+      provider,
+      action: 'test',
+      status: 'success',
+      message: msg,
+    };
+    await appendSyncLog(logEntry);
+    return { ok: true, message: msg, logEntry };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : '连接测试失败';
+    const logEntry: SyncLogEntry = {
+      id: `log-${Date.now()}`,
+      timestamp: Date.now(),
+      provider,
+      action: 'test',
+      status: 'error',
+      message: errMsg,
+    };
+    await appendSyncLog(logEntry);
+    return { ok: false, message: errMsg, logEntry };
+  }
+};
+
+export const executeCloudSync = async (options: {
+  config: CloudSyncConfig;
+  mode: 'bidirectional' | 'push' | 'pull';
+  patients: Patient[];
+  visits: VisitRecord[];
+  tombstones: TombstoneRecord[];
+}): Promise<SyncExecutionResult> => {
+  const { config, mode, patients, visits, tombstones } = options;
+  const provider = config.provider;
+
+  try {
+    if (config.e2eeEnabled && (!config.e2eePassphrase || config.e2eePassphrase.length < 4)) {
+      throw new Error('已开启端到端加密，请先设置至少 4 位的加密密钥');
+    }
+
+    const pullRemote = () => (provider === 'webdav' ? pullWebDAV(config) : pullS3(config));
+    const pushRemote = (text: string) =>
+      provider === 'webdav' ? pushWebDAV(config, text) : pushS3(config, text);
+
+    const serializeBundle = async (
+      pList: Patient[],
+      vList: VisitRecord[],
+      tList: TombstoneRecord[]
+    ): Promise<string> => {
+      const cleanVisits = vList.map(normalizeVisitRecord).map(toCleanExportVisit);
+      const bundle: SerializedSyncBundlePayload = {
+        schema: 'muyuan-sync-v2',
+        exportedAt: Date.now(),
+        deviceId: config.deviceId || 'local',
+        patients: pList,
+        visits: cleanVisits,
+        tombstones: tList,
+      };
+      const plainJson = JSON.stringify(bundle);
+      return config.e2eeEnabled
+        ? encryptBundleText(plainJson, config.e2eePassphrase)
+        : plainJson;
+    };
+
+    let finalPatients = patients;
+    let finalVisits = visits;
+    let finalTombstones = tombstones;
+    let changedLocal = false;
+    let uploadedRemote = false;
+    let message = '';
+    let details = '';
+
+    if (mode === 'push') {
+      await createLocalSnapshot('云端覆盖上传前备份', patients, visits, tombstones);
+      const outText = await serializeBundle(patients, visits, tombstones);
+      await pushRemote(outText);
+      uploadedRemote = true;
+      message = `已将本地 ${patients.length} 位患者与 ${visits.length} 条医案上传覆盖云端`;
+      details = config.e2eeEnabled ? '已使用 AES-256-GCM 端到端加密传输' : 'JSON 明文同步包';
+    } else if (mode === 'pull') {
+      const remote = await pullRemote();
+      if (!remote) {
+        throw new Error('云端暂未找到任何同步备份文件，请先在原设备点击一次上传或双向同步');
+      }
+      await createLocalSnapshot('云端覆盖恢复前备份', patients, visits, tombstones);
+      finalPatients = remote.patients;
+      finalVisits = remote.visits;
+      finalTombstones = remote.tombstones;
+      changedLocal = true;
+      message = `已从云端拉取恢复 ${remote.patients.length} 位患者与 ${remote.visits.length} 条医案`;
+      details = `云端来源设备: ${remote.deviceId}`;
+    } else {
+      // Bidirectional smart merge (Moodiary core behavior)
+      const remote = await pullRemote();
+      if (!remote) {
+        const outText = await serializeBundle(patients, visits, tombstones);
+        await pushRemote(outText);
+        uploadedRemote = true;
+        message = `云端初始化同步完成（已上传 ${patients.length} 位患者、${visits.length} 条医案）`;
+        details = '首次在云端建立同步档案';
+      } else {
+        const merged = mergeSyncDatasets(
+          { patients, visits, tombstones },
+          {
+            patients: remote.patients,
+            visits: remote.visits,
+            tombstones: remote.tombstones,
+          }
+        );
+
+        if (merged.changedLocal) {
+          await createLocalSnapshot('云端双向合并前自动快照', patients, visits, tombstones);
+        }
+
+        finalPatients = merged.patients;
+        finalVisits = merged.visits;
+        finalTombstones = merged.tombstones;
+        changedLocal = merged.changedLocal;
+
+        if (merged.needsUpload || config.e2eeEnabled) {
+          if (merged.needsUpload) {
+            const outText = await serializeBundle(finalPatients, finalVisits, finalTombstones);
+            await pushRemote(outText);
+            uploadedRemote = true;
+          }
+        }
+
+        message = `双向同步完成：${merged.summaryText}`;
+        details = `${uploadedRemote ? '已更新云端档案' : '云端已是最新'}${
+          config.e2eeEnabled ? ' · AES-256-GCM 加密' : ''
+        }`;
+      }
+    }
+
+    const syncHash = await sha256Hex(
+      JSON.stringify({
+        p: finalPatients.length,
+        v: finalVisits.length,
+        t: finalTombstones.length,
+      })
+    );
+
+    const updatedConfig: CloudSyncConfig = {
+      ...config,
+      enabled: true,
+      lastSyncAt: Date.now(),
+      lastSyncHash: syncHash,
+    };
+    await saveCloudSyncConfig(updatedConfig);
+
+    const logEntry: SyncLogEntry = {
+      id: `log-${Date.now()}`,
+      timestamp: Date.now(),
+      provider,
+      action: mode,
+      status: 'success',
+      message,
+      details,
+    };
+    await appendSyncLog(logEntry);
+
+    return {
+      success: true,
+      patients: finalPatients,
+      visits: finalVisits,
+      tombstones: finalTombstones,
+      changedLocal,
+      uploadedRemote,
+      message,
+      details,
+      updatedConfig,
+      logEntry,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : '云端同步失败，请检查网络与服务器设置';
+    const logEntry: SyncLogEntry = {
+      id: `log-${Date.now()}`,
+      timestamp: Date.now(),
+      provider,
+      action: mode,
+      status: 'error',
+      message: errMsg,
+    };
+    await appendSyncLog(logEntry);
+    return {
+      success: false,
+      patients,
+      visits,
+      tombstones,
+      changedLocal: false,
+      uploadedRemote: false,
+      message: errMsg,
+      details: '',
+      updatedConfig: config,
+      logEntry,
+    };
+  }
+};

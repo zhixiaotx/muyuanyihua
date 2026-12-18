@@ -3,8 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
-import { Patient, VisitRecord } from './types';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  CloudSyncConfig,
+  Patient,
+  SyncStatusState,
+  TombstoneRecord,
+  VisitRecord,
+} from './types';
 import { INITIAL_PATIENTS, INITIAL_VISITS, COMMON_FORMULAS } from './mockData';
 import { Navbar } from './components/Navbar';
 import { PatientSearch } from './components/PatientSearch';
@@ -14,34 +20,161 @@ import { PatientHistoryModal } from './components/PatientHistoryModal';
 import { FormulaLibraryModal } from './components/FormulaLibraryModal';
 import { DeploymentGuideModal } from './components/DeploymentGuideModal';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
+import { CloudSyncModal } from './components/CloudSyncModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { AIAssistantModal } from './components/AIAssistantModal';
+import {
+  createLocalSnapshot,
+  getDefaultSyncConfig,
+  loadCloudSyncConfig,
+  loadInitialDatabase,
+  saveDatabaseState,
+} from './utils/storageEngine';
+import { executeCloudSync } from './utils/cloudSync';
+import { normalizeVisitRecord } from './utils/exportImport';
 
-export default function App() {
-  // Load initial data from localStorage or mockData
-  const [patients, setPatients] = useState<Patient[]>(() => {
+const readInitialFallbackPatients = (): Patient[] => {
+  try {
     const saved = localStorage.getItem('muyuan_patients_v1');
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) { /* ignore */ }
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
     }
-    return INITIAL_PATIENTS;
-  });
+  } catch {
+    // ignore
+  }
+  return INITIAL_PATIENTS;
+};
 
-  const [visits, setVisits] = useState<VisitRecord[]>(() => {
+const readInitialFallbackVisits = (): VisitRecord[] => {
+  try {
     const saved = localStorage.getItem('muyuan_visits_v1');
     if (saved) {
-      try { return JSON.parse(saved); } catch (e) { /* ignore */ }
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
     }
-    return INITIAL_VISITS;
-  });
+  } catch {
+    // ignore
+  }
+  return INITIAL_VISITS;
+};
 
-  // Sync to localStorage
-  useEffect(() => {
-    localStorage.setItem('muyuan_patients_v1', JSON.stringify(patients));
-  }, [patients]);
+export default function App() {
+  const [patients, setPatients] = useState<Patient[]>(readInitialFallbackPatients);
+  const [visits, setVisits] = useState<VisitRecord[]>(readInitialFallbackVisits);
+  const [tombstones, setTombstones] = useState<TombstoneRecord[]>([]);
+  const [isDbHydrated, setIsDbHydrated] = useState(false);
 
+  const [syncConfig, setSyncConfig] = useState<CloudSyncConfig>(getDefaultSyncConfig);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusState>({ state: 'idle' });
+  const isApplyingRemoteRef = useRef(false);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const launchSyncedRef = useRef(false);
+
+  // Hydrate full dataset & sync configuration from IndexedDB (with one-time migration from localStorage)
   useEffect(() => {
-    localStorage.setItem('muyuan_visits_v1', JSON.stringify(visits));
-  }, [visits]);
+    let active = true;
+    (async () => {
+      const [dbData, loadedSyncConfig] = await Promise.all([
+        loadInitialDatabase(),
+        loadCloudSyncConfig(),
+      ]);
+      if (!active) return;
+
+      isApplyingRemoteRef.current = true;
+      setPatients(dbData.patients);
+      setVisits(dbData.visits);
+      setTombstones(dbData.tombstones);
+      setSyncConfig(loadedSyncConfig);
+      if (loadedSyncConfig.lastSyncAt) {
+        setSyncStatus({ state: 'idle', lastSyncAt: loadedSyncConfig.lastSyncAt });
+      }
+      setIsDbHydrated(true);
+      window.setTimeout(() => {
+        isApplyingRemoteRef.current = false;
+      }, 100);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Persist every dataset mutation to IndexedDB safely once hydrated
+  useEffect(() => {
+    if (!isDbHydrated) return;
+    saveDatabaseState(patients, visits, tombstones);
+  }, [patients, visits, tombstones, isDbHydrated]);
+
+  const runSilentBidirectionalSync = useCallback(
+    async (
+      cfg: CloudSyncConfig,
+      pList: Patient[],
+      vList: VisitRecord[],
+      tList: TombstoneRecord[]
+    ) => {
+      setSyncStatus((prev) => ({ ...prev, state: 'syncing' }));
+      const res = await executeCloudSync({
+        config: cfg,
+        mode: 'bidirectional',
+        patients: pList,
+        visits: vList,
+        tombstones: tList,
+      });
+
+      if (res.success) {
+        if (res.changedLocal) {
+          isApplyingRemoteRef.current = true;
+          setPatients(res.patients);
+          setVisits(res.visits);
+          setTombstones(res.tombstones);
+          window.setTimeout(() => {
+            isApplyingRemoteRef.current = false;
+          }, 150);
+        }
+        setSyncConfig(res.updatedConfig);
+        setSyncStatus({
+          state: 'success',
+          lastSyncAt: res.updatedConfig.lastSyncAt,
+          message: res.message,
+        });
+      } else {
+        setSyncStatus((prev) => ({
+          ...prev,
+          state: 'error',
+          message: res.message,
+        }));
+      }
+    },
+    []
+  );
+
+  // Auto-sync on launch when enabled
+  useEffect(() => {
+    if (!isDbHydrated || launchSyncedRef.current) return;
+    launchSyncedRef.current = true;
+    if (syncConfig.enabled && syncConfig.autoSyncOnLaunch) {
+      runSilentBidirectionalSync(syncConfig, patients, visits, tombstones);
+    }
+  }, [isDbHydrated, syncConfig, patients, visits, tombstones, runSilentBidirectionalSync]);
+
+  // Debounced auto-sync on local edits when enabled
+  useEffect(() => {
+    if (!isDbHydrated || isApplyingRemoteRef.current) return;
+    if (!syncConfig.enabled || !syncConfig.autoSyncOnSave) return;
+
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      runSilentBidirectionalSync(syncConfig, patients, visits, tombstones);
+    }, 2500);
+
+    return () => {
+      if (autoSaveTimerRef.current) {
+        window.clearTimeout(autoSaveTimerRef.current);
+      }
+    };
+  }, [patients, visits, tombstones, isDbHydrated, syncConfig, runSilentBidirectionalSync]);
 
   // View state
   const [currentView, setCurrentView] = useState<'search' | 'consultation'>('search');
@@ -49,36 +182,128 @@ export default function App() {
   const [editingVisit, setEditingVisit] = useState<VisitRecord | null>(null);
 
   // Modals state
-  const [historyPatient, setHistoryPatient] = useState<Patient | null>(null);
+  const [historyPatientId, setHistoryPatientId] = useState<string | null>(null);
+  const [editingPatient, setEditingPatient] = useState<Patient | null>(null);
   const [isNewPatientOpen, setIsNewPatientOpen] = useState(false);
   const [newPatientDefaultName, setNewPatientDefaultName] = useState('');
   const [isFormulasOpen, setIsFormulasOpen] = useState(false);
   const [isDeploymentOpen, setIsDeploymentOpen] = useState(false);
   const [isBackupOpen, setIsBackupOpen] = useState(false);
+  const [isCloudSyncOpen, setIsCloudSyncOpen] = useState(false);
+  const [isAiAssistantOpen, setIsAiAssistantOpen] = useState(false);
+
+  const historyPatient = patients.find((p) => p.id === historyPatientId) || null;
+  const activeConsultPatient = patients.find((p) => p.id === selectedPatientIdForConsult);
 
   // Handlers
   const handleSaveNewPatient = (newPatient: Patient) => {
-    setPatients([newPatient, ...patients]);
+    const now = Date.now();
+    const stamped: Patient = {
+      ...newPatient,
+      createdAt: newPatient.createdAt ?? now,
+      updatedAt: now,
+    };
+    setPatients((prev) => [stamped, ...prev]);
     setIsNewPatientOpen(false);
-    setSelectedPatientIdForConsult(newPatient.id);
+    setSelectedPatientIdForConsult(stamped.id);
     setEditingVisit(null);
     setCurrentView('consultation');
   };
 
+  const handleUpdatePatient = (updatedPatient: Patient) => {
+    const now = Date.now();
+    const prevPatient = patients.find((p) => p.id === updatedPatient.id);
+    const stamped: Patient = {
+      ...updatedPatient,
+      createdAt: updatedPatient.createdAt ?? prevPatient?.createdAt ?? now,
+      updatedAt: now,
+    };
+    setPatients((prev) => prev.map((p) => (p.id === stamped.id ? stamped : p)));
+    if (prevPatient && prevPatient.name !== stamped.name) {
+      setVisits((prev) =>
+        prev.map((v) =>
+          v.patientId === stamped.id
+            ? { ...v, patientName: stamped.name, updatedAt: now }
+            : v
+        )
+      );
+    }
+    setEditingPatient(null);
+  };
+
   const handleDeletePatient = (patientId: string) => {
-    if (window.confirm('确认删除该患者档案及所有相关医案记录？')) {
-      setPatients(patients.filter(p => p.id !== patientId));
-      setVisits(visits.filter(v => v.patientId !== patientId));
+    const now = Date.now();
+    const victimVisits = visits.filter((v) => v.patientId === patientId);
+    const newTombstones: TombstoneRecord[] = [
+      {
+        id: `patient:${patientId}`,
+        entityId: patientId,
+        entityType: 'patient',
+        deletedAt: now,
+      },
+      ...victimVisits.map((v) => ({
+        id: `visit:${v.id}`,
+        entityId: v.id,
+        entityType: 'visit' as const,
+        deletedAt: now,
+      })),
+    ];
+
+    setPatients((prev) => prev.filter((p) => p.id !== patientId));
+    setVisits((prev) => prev.filter((v) => v.patientId !== patientId));
+    setTombstones((prev) => {
+      const map = new Map(prev.map((t) => [t.id, t]));
+      for (const nt of newTombstones) {
+        map.set(nt.id, nt);
+      }
+      return Array.from(map.values());
+    });
+
+    if (historyPatientId === patientId) {
+      setHistoryPatientId(null);
+    }
+    if (editingPatient?.id === patientId) {
+      setEditingPatient(null);
+    }
+    if (editingVisit?.patientId === patientId) {
+      setEditingVisit(null);
+    }
+    if (selectedPatientIdForConsult === patientId) {
+      setSelectedPatientIdForConsult(undefined);
+    }
+  };
+
+  const handleDeleteVisit = (visitId: string) => {
+    const now = Date.now();
+    const tombstone: TombstoneRecord = {
+      id: `visit:${visitId}`,
+      entityId: visitId,
+      entityType: 'visit',
+      deletedAt: now,
+    };
+
+    setVisits((prev) => prev.filter((v) => v.id !== visitId));
+    setTombstones((prev) => {
+      const map = new Map(prev.map((t) => [t.id, t]));
+      map.set(tombstone.id, tombstone);
+      return Array.from(map.values());
+    });
+    if (editingVisit?.id === visitId) {
+      setEditingVisit(null);
     }
   };
 
   const handleSaveVisit = (visit: VisitRecord) => {
+    const now = Date.now();
+    const stamped: VisitRecord = {
+      ...visit,
+      createdAt: visit.createdAt ?? now,
+      updatedAt: now,
+    };
     if (editingVisit) {
-      // Update existing visit
-      setVisits(visits.map(v => v.id === visit.id ? visit : v));
+      setVisits((prev) => prev.map((v) => (v.id === stamped.id ? stamped : v)));
     } else {
-      // Add new visit
-      setVisits([visit, ...visits]);
+      setVisits((prev) => [stamped, ...prev]);
     }
     setEditingVisit(null);
     setCurrentView('search');
@@ -91,8 +316,38 @@ export default function App() {
   };
 
   const handleRestoreData = (restoredPatients: Patient[], restoredVisits: VisitRecord[]) => {
-    setPatients(restoredPatients);
-    setVisits(restoredVisits);
+    const now = Date.now();
+    createLocalSnapshot('多格式导入恢复前自动快照', patients, visits, tombstones);
+    setPatients(
+      restoredPatients.map((p) => ({
+        ...p,
+        createdAt: p.createdAt ?? now,
+        updatedAt: now,
+      }))
+    );
+    setVisits(
+      restoredVisits.map((v) =>
+        normalizeVisitRecord({
+          ...v,
+          createdAt: v.createdAt ?? now,
+          updatedAt: now,
+        })
+      )
+    );
+  };
+
+  const handleApplySyncedDataset = (
+    nextPatients: Patient[],
+    nextVisits: VisitRecord[],
+    nextTombstones: TombstoneRecord[]
+  ) => {
+    isApplyingRemoteRef.current = true;
+    setPatients(nextPatients);
+    setVisits(nextVisits.map(normalizeVisitRecord));
+    setTombstones(nextTombstones);
+    window.setTimeout(() => {
+      isApplyingRemoteRef.current = false;
+    }, 150);
   };
 
   return (
@@ -100,9 +355,12 @@ export default function App() {
       <Navbar
         onOpenDeploymentGuide={() => setIsDeploymentOpen(true)}
         onOpenBackup={() => setIsBackupOpen(true)}
+        onOpenCloudSync={() => setIsCloudSyncOpen(true)}
         onOpenFormulas={() => setIsFormulasOpen(true)}
+        onOpenAiAssistant={() => setIsAiAssistantOpen(true)}
         patientCount={patients.length}
         visitCount={visits.length}
+        syncStatus={syncStatus}
       />
 
       <main className="flex-1 w-full max-w-full overflow-x-hidden">
@@ -111,11 +369,11 @@ export default function App() {
             patients={patients}
             visits={visits}
             onSelectPatient={(p) => {
-              setHistoryPatient(p);
+              setHistoryPatientId(p.id);
             }}
             onStartNewConsultation={(name) => {
               if (name) {
-                const existing = patients.find(p => p.name === name);
+                const existing = patients.find((p) => p.name === name);
                 if (existing) {
                   handleStartNewConsultation(existing.id);
                 } else {
@@ -126,8 +384,8 @@ export default function App() {
                 handleStartNewConsultation();
               }
             }}
-            onViewPatientHistory={(p) => setHistoryPatient(p)}
-            onEditPatient={(p) => {}}
+            onViewPatientHistory={(p) => setHistoryPatientId(p.id)}
+            onEditPatient={(p) => setEditingPatient(p)}
             onDeletePatient={handleDeletePatient}
             onAddNewPatientModal={(defaultName) => {
               setNewPatientDefaultName(defaultName || '');
@@ -140,8 +398,14 @@ export default function App() {
             selectedPatientId={selectedPatientIdForConsult}
             editingVisit={editingVisit}
             onAddPatient={(newPatient) => {
-              setPatients(prev => [newPatient, ...prev]);
-              setSelectedPatientIdForConsult(newPatient.id);
+              const now = Date.now();
+              const stamped: Patient = {
+                ...newPatient,
+                createdAt: newPatient.createdAt ?? now,
+                updatedAt: now,
+              };
+              setPatients((prev) => [stamped, ...prev]);
+              setSelectedPatientIdForConsult(stamped.id);
             }}
             onSaveVisit={handleSaveVisit}
             onCancel={() => {
@@ -162,21 +426,32 @@ export default function App() {
         />
       )}
 
+      {editingPatient && (
+        <NewPatientModal
+          editingPatient={editingPatient}
+          onClose={() => setEditingPatient(null)}
+          onSavePatient={handleUpdatePatient}
+        />
+      )}
+
       {historyPatient && (
         <PatientHistoryModal
           patient={historyPatient}
           visits={visits}
-          onClose={() => setHistoryPatient(null)}
+          onClose={() => setHistoryPatientId(null)}
           onStartNewVisitForPatient={(pid) => {
-            setHistoryPatient(null);
+            setHistoryPatientId(null);
             handleStartNewConsultation(pid);
           }}
           onEditVisit={(visit) => {
-            setHistoryPatient(null);
+            setHistoryPatientId(null);
             setEditingVisit(visit);
             setSelectedPatientIdForConsult(visit.patientId);
             setCurrentView('consultation');
           }}
+          onEditPatient={(p) => setEditingPatient(p)}
+          onDeletePatient={handleDeletePatient}
+          onDeleteVisit={handleDeleteVisit}
         />
       )}
 
@@ -199,6 +474,28 @@ export default function App() {
           visits={visits}
           onClose={() => setIsBackupOpen(false)}
           onRestoreData={handleRestoreData}
+          onOpenCloudSync={() => setIsCloudSyncOpen(true)}
+        />
+      )}
+
+      {isCloudSyncOpen && (
+        <CloudSyncModal
+          patients={patients}
+          visits={visits}
+          tombstones={tombstones}
+          syncConfig={syncConfig}
+          onUpdateSyncConfig={setSyncConfig}
+          onApplySyncedDataset={handleApplySyncedDataset}
+          onClose={() => setIsCloudSyncOpen(false)}
+        />
+      )}
+
+      {isAiAssistantOpen && (
+        <AIAssistantModal
+          isOpen={isAiAssistantOpen}
+          onClose={() => setIsAiAssistantOpen(false)}
+          patient={activeConsultPatient}
+          currentVisit={editingVisit || undefined}
         />
       )}
 
@@ -206,11 +503,13 @@ export default function App() {
       <MobileBottomNav
         currentView={currentView}
         onNavigateHome={() => {
-          setHistoryPatient(null);
+          setHistoryPatientId(null);
+          setEditingPatient(null);
           setIsNewPatientOpen(false);
           setIsFormulasOpen(false);
           setIsDeploymentOpen(false);
           setIsBackupOpen(false);
+          setIsCloudSyncOpen(false);
           setEditingVisit(null);
           setCurrentView('search');
           setTimeout(() => {
@@ -233,3 +532,4 @@ export default function App() {
     </div>
   );
 }
+

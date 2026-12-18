@@ -18,6 +18,11 @@ import {
   Share2,
   Copy,
   Check,
+  Trash2,
+  AlertTriangle,
+  MapPin,
+  Tag,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   exportToJson,
@@ -30,11 +35,16 @@ import {
   exportToHtml,
   buildPrintableHtmlPayload,
   triggerDownload,
+  ensureNativeSaved,
   redownloadExportedFile,
   shareExportedFile,
   copyExportedText,
+  getVisitExamSummaryText,
+  getVisitPrescriptionSummaryText,
+  normalizeVisitRecord,
   ExportedFilePayload,
 } from '../utils/exportImport';
+import { ConfirmModal } from './ConfirmModal';
 
 interface PatientHistoryModalProps {
   patient: Patient;
@@ -42,6 +52,9 @@ interface PatientHistoryModalProps {
   onClose: () => void;
   onStartNewVisitForPatient: (patientId: string) => void;
   onEditVisit: (visit: VisitRecord) => void;
+  onEditPatient?: (patient: Patient) => void;
+  onDeletePatient?: (patientId: string) => void;
+  onDeleteVisit?: (visitId: string) => void;
 }
 
 export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
@@ -49,14 +62,21 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
   visits,
   onClose,
   onStartNewVisitForPatient,
-  onEditVisit
+  onEditVisit,
+  onEditPatient,
+  onDeletePatient,
+  onDeleteVisit,
 }) => {
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const [isExportingDoc, setIsExportingDoc] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
   const [lastExported, setLastExported] = useState<ExportedFilePayload | null>(null);
   const [showPrintHelper, setShowPrintHelper] = useState(false);
   const [actionNotice, setActionNotice] = useState('');
   const [copiedFlag, setCopiedFlag] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [confirmDeletePatient, setConfirmDeletePatient] = useState(false);
+  const [confirmDeleteVisitId, setConfirmDeleteVisitId] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
   const scrollBodyTop = () => {
@@ -104,35 +124,62 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
   };
 
   const handleSharePrintSheet = async () => {
-    const payload = buildPrintableHtmlPayload(singlePatientList, patientVisits, patient.name);
+    const rawPayload = buildPrintableHtmlPayload(singlePatientList, patientVisits, patient.name);
+    const payload = await ensureNativeSaved(triggerDownload(rawPayload.blob, rawPayload.filename));
     const res = await shareExportedFile(payload);
     if (res === 'unsupported') {
-      triggerDownload(payload.blob, payload.filename);
       setLastExported(payload);
       setActionNotice('当前环境不支持直接拉起系统分享，已为您生成离线 A4 打印版网页，请用浏览器或 WPS 打开后打印。');
       scrollBodyTop();
     }
   };
 
-  const handleDownloadPrintSheet = () => {
-    const payload = buildPrintableHtmlPayload(singlePatientList, patientVisits, patient.name);
-    triggerDownload(payload.blob, payload.filename);
+  const handleDownloadPrintSheet = async () => {
+    const rawPayload = buildPrintableHtmlPayload(singlePatientList, patientVisits, patient.name);
+    const payload = await ensureNativeSaved(triggerDownload(rawPayload.blob, rawPayload.filename));
     setLastExported(payload);
-    setActionNotice('已生成 A4 打印版病历文件，可用手机浏览器或 WPS 打开直接打印 / 存为 PDF。');
+    setActionNotice(
+      payload.savedLocation
+        ? `已保存 A4 打印单至 ${payload.savedLocation}`
+        : '已生成 A4 打印版病历文件，可用手机浏览器或 WPS 打开直接打印 / 存为 PDF。'
+    );
     scrollBodyTop();
   };
 
-  const runSyncExport = (fn: () => ExportedFilePayload) => {
+  const runSyncExport = async (fn: () => ExportedFilePayload) => {
     setActionNotice('');
     setCopiedFlag(false);
     try {
-      const payload = fn();
+      const payload = await ensureNativeSaved(fn());
       setLastExported(payload);
       setIsExportMenuOpen(false);
       scrollBodyTop();
+      if (payload.nativeError) {
+        setActionNotice(`写入手机文档目录失败：${payload.nativeError}，请点击下方“系统分享”。`);
+      }
     } catch (err) {
       console.error(err);
       setActionNotice('导出失败，请稍后重试。');
+    }
+  };
+
+  const handleExportSingleDoc = async () => {
+    setActionNotice('');
+    setCopiedFlag(false);
+    setIsExportingDoc(true);
+    try {
+      const payload = await ensureNativeSaved(await exportToDoc(singlePatientList, patientVisits, patient.name));
+      setLastExported(payload);
+      setIsExportMenuOpen(false);
+      scrollBodyTop();
+      if (payload.nativeError) {
+        setActionNotice(`写入手机文档目录失败：${payload.nativeError}，请点击下方“系统分享”。`);
+      }
+    } catch (err) {
+      console.error(err);
+      setActionNotice('导出该患者 DOC 文档失败，请稍后重试。');
+    } finally {
+      setIsExportingDoc(false);
     }
   };
 
@@ -141,10 +188,13 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
     setCopiedFlag(false);
     setIsExportingDocx(true);
     try {
-      const payload = await exportToDocx(singlePatientList, patientVisits, patient.name);
+      const payload = await ensureNativeSaved(await exportToDocx(singlePatientList, patientVisits, patient.name));
       setLastExported(payload);
       setIsExportMenuOpen(false);
       scrollBodyTop();
+      if (payload.nativeError) {
+        setActionNotice(`写入手机文档目录失败：${payload.nativeError}，请点击下方“系统分享”。`);
+      }
     } catch (err) {
       console.error(err);
       setActionNotice('导出该患者 DOCX 文档失败，请稍后重试。');
@@ -157,8 +207,8 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
     if (!lastExported) return;
     const res = await shareExportedFile(lastExported);
     if (res === 'unsupported') {
-      redownloadExportedFile(lastExported);
-      setActionNotice('当前应用环境不支持系统分享，已再次触发浏览器下载；若仍无反应可点击“复制内容”。');
+      await redownloadExportedFile(lastExported);
+      setActionNotice('当前应用环境不支持系统分享，已再次触发保存；若仍无反应可点击“复制内容”。');
     }
   };
 
@@ -194,26 +244,29 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
               </p>
             </div>
           </div>
-          <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0 w-full sm:w-auto justify-end print:hidden">
+          <div className="flex items-center space-x-1 sm:space-x-2 shrink-0 max-w-full justify-end print:hidden">
             <button
               type="button"
               onClick={handlePrint}
-              className="flex items-center space-x-1 bg-emerald-800 hover:bg-emerald-700 text-emerald-100 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-medium transition border border-emerald-700 whitespace-nowrap"
+              className="flex items-center space-x-1 bg-emerald-800 hover:bg-emerald-700 text-emerald-100 px-2 sm:px-3 py-1 sm:py-2 rounded-xl text-xs font-medium transition border border-emerald-700 whitespace-nowrap shrink-0"
+              title="打印医案"
             >
-              <Printer className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>打印医案</span>
+              <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 shrink-0" />
+              <span className="hidden min-[400px]:inline">打印医案</span>
+              <span className="min-[400px]:hidden">打印</span>
             </button>
 
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setIsExportMenuOpen(prev => !prev)}
-                className="flex items-center space-x-1 bg-amber-600 hover:bg-amber-500 text-white px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition shadow-sm whitespace-nowrap"
+                className="flex items-center space-x-1 bg-amber-600 hover:bg-amber-500 text-white px-2 sm:px-3 py-1 sm:py-2 rounded-xl text-xs font-bold transition shadow-sm whitespace-nowrap shrink-0"
                 title="导出此患者医案（含图片）"
               >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>导出此患者</span>
-                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="hidden min-[400px]:inline">导出此患者</span>
+                <span className="min-[400px]:hidden">导出</span>
+                <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
               </button>
 
               {isExportMenuOpen && (
@@ -254,11 +307,12 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => runSyncExport(() => exportToDoc(singlePatientList, patientVisits, patient.name))}
-                        className="bg-blue-700 hover:bg-blue-600 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
+                        onClick={handleExportSingleDoc}
+                        disabled={isExportingDoc}
+                        className="bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5"
                       >
                         <FileType2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>DOC 文档</span>
+                        <span>{isExportingDoc ? '生成中...' : 'DOC 文档'}</span>
                       </button>
                       <button
                         type="button"
@@ -317,9 +371,11 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
 
             <button
               onClick={onClose}
-              className="text-emerald-300 hover:text-white p-1 rounded-lg transition shrink-0"
+              className="text-emerald-300 hover:text-white p-1 sm:p-1.5 rounded-lg transition shrink-0 flex items-center justify-center"
+              title="关闭"
+              aria-label="关闭"
             >
-              <X className="w-6 h-6" />
+              <X className="w-5 h-5 sm:w-6 sm:h-6" />
             </button>
           </div>
         </div>
@@ -383,8 +439,10 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                   <p className="text-xs font-bold text-emerald-900 truncate">
                     已生成导出文件：{lastExported.filename}（{lastExported.sizeLabel}）
                   </p>
-                  <p className="text-[11px] text-emerald-700 mt-0.5">
-                    若手机端未自动弹出下载，请点击右侧“系统分享保存”或“复制内容”：
+                  <p className="text-[11px] text-emerald-700 mt-0.5 break-all">
+                    {lastExported.savedLocation
+                      ? `已保存至：${lastExported.savedLocation}`
+                      : '若手机端未自动弹出下载，请点击右侧“系统分享保存”或“复制内容”：'}
                   </p>
                 </div>
                 <button
@@ -402,7 +460,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                   className="bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1"
                 >
                   <Share2 className="w-3.5 h-3.5" />
-                  <span>系统分享 / 存到手机</span>
+                  <span>系统分享 / 存到微信或WPS</span>
                 </button>
                 <button
                   type="button"
@@ -410,7 +468,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                   className="bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>再次下载</span>
+                  <span>再次保存</span>
                 </button>
                 {lastExported.isText && (
                   <button
@@ -432,10 +490,88 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
             </div>
           )}
 
+          {/* Patient Dossier Profile Card (1. 患者信息) & Edit/Delete Controls */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                  <span>
+                    <strong className="text-slate-800">姓名：</strong>{patient.name}
+                  </span>
+                  <span>
+                    <strong className="text-slate-800">性别年龄：</strong>{patient.gender} · {patient.age}岁
+                  </span>
+                  <span>
+                    <strong className="text-slate-800">手机：</strong>{patient.phone || '未填写'}
+                  </span>
+                  <span>
+                    <strong className="text-slate-800">建档：</strong>{patient.firstVisitDate}
+                  </span>
+                  <span>
+                    <strong className="text-slate-800">简码：</strong>{patient.pinyin || '无'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                  <span className="inline-flex items-center gap-1">
+                    <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <strong className="text-slate-800">过敏史：</strong>{patient.allergies || '无'}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <strong className="text-slate-800">住址：</strong>{patient.address || '未填写'}
+                  </span>
+                </div>
+
+                {patient.tags && patient.tags.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <Tag className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    {patient.tags.map((tag, idx) => (
+                      <span
+                        key={idx}
+                        className="text-[11px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md border border-slate-200 font-medium"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {(onEditPatient || onDeletePatient) && (
+                <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end print:hidden">
+                  {onEditPatient && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeletePatient(false);
+                        onEditPatient(patient);
+                      }}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold flex items-center space-x-1.5 transition whitespace-nowrap"
+                    >
+                      <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                      <span>修改档案</span>
+                    </button>
+                  )}
+                  {onDeletePatient && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeletePatient(true)}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold flex items-center space-x-1.5 transition whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>删除患者</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
             <div className="flex flex-wrap items-center gap-2">
               <h4 className="font-bold text-slate-800 text-sm">诊疗时间轴</h4>
-              <span className="text-[11px] text-slate-500 bg-slate-200 px-2 py-0.5 rounded-full">支持复诊修改与自定义内容</span>
+              <span className="text-[11px] text-slate-500 bg-slate-200 px-2 py-0.5 rounded-full">支持逐条修改或删除医案</span>
             </div>
             <button
               onClick={() => onStartNewVisitForPatient(patient.id)}
@@ -454,129 +590,210 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
             </div>
           ) : (
             <div className="space-y-4 sm:space-y-6">
-              {patientVisits.map((visit) => (
-                <div key={visit.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 relative overflow-hidden print-visit-card">
-                  <div className="absolute top-0 left-0 w-2 h-full bg-emerald-700 print:hidden"></div>
-                  
-                  {/* Visit Header */}
-                  <div className="flex flex-wrap items-center justify-between pb-4 border-b border-slate-100 gap-2">
-                    <div className="flex items-center space-x-3">
-                      <span className="text-xs bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg font-bold">
-                        {visit.visitType}
-                      </span>
-                      <span className="text-sm font-bold text-slate-800 flex items-center">
-                        <Calendar className="w-4 h-4 mr-1 text-emerald-700" />
-                        {visit.date}
-                      </span>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      <button
-                        onClick={() => onEditVisit(visit)}
-                        className="text-xs bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 px-3 py-1.5 rounded-xl font-medium transition flex items-center space-x-1 border border-slate-200 print:hidden"
-                        title="修改此条看诊资料"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>修改此医案</span>
-                      </button>
-                      <span className="text-xs text-slate-400 font-mono">编号: {visit.id}</span>
-                    </div>
-                  </div>
+              {patientVisits.map((rawVisit) => {
+                const visit = normalizeVisitRecord(rawVisit);
+                const examSummary = getVisitExamSummaryText(visit);
+                const rxSummary = getVisitPrescriptionSummaryText(visit);
+                const examImages = visit.sectionImages?.exam || [];
+                const rxImages = visit.sectionImages?.prescription || [];
 
-                  {/* Four Examinations Section */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 my-4 text-xs">
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 space-y-1.5">
-                      <span className="font-bold text-emerald-800 uppercase">【望、闻诊】</span>
-                      <p><strong className="text-slate-600">面色神态：</strong>{visit.wangZhen.complexion || '无'}，{visit.wangZhen.spirit || ''}</p>
-                      <p><strong className="text-slate-600">舌象：</strong>舌质 {visit.wangZhen.tongueBody || '无'}，苔 {visit.wangZhen.tongueCoat || '无'}</p>
-                      {visit.wangZhen.sublingual && <p><strong className="text-slate-600">舌下络脉：</strong>{visit.wangZhen.sublingual}</p>}
-                      {visit.wangZhen.customNote && <p className="text-emerald-900 bg-emerald-50 p-1.5 rounded border border-emerald-100"><strong>望诊补充：</strong>{visit.wangZhen.customNote}</p>}
-                      <p><strong className="text-slate-600">语音呼吸：</strong>{visit.wenZhen.voice || '无'}，{visit.wenZhen.breath || ''}</p>
-                      {visit.wenZhen.customNote && <p className="text-emerald-900 bg-emerald-50 p-1.5 rounded border border-emerald-100"><strong>闻诊补充：</strong>{visit.wenZhen.customNote}</p>}
-                    </div>
+                return (
+                  <div key={visit.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 relative overflow-hidden print-visit-card">
+                    <div className="absolute top-0 left-0 w-2 h-full bg-emerald-700 print:hidden"></div>
 
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-100 space-y-1.5">
-                      <span className="font-bold text-emerald-800 uppercase">【问、切诊】</span>
-                      <p><strong className="text-slate-600">主诉：</strong>{visit.wenZhenInquiry.chiefComplaint || '无'}</p>
-                      <p><strong className="text-slate-600">现病史：</strong>{visit.wenZhenInquiry.presentIllness || '无'}</p>
-                      {visit.wenZhenInquiry.customNote && <p className="text-emerald-900 bg-emerald-50 p-1.5 rounded border border-emerald-100"><strong>问诊补充：</strong>{visit.wenZhenInquiry.customNote}</p>}
-                      <p><strong className="text-slate-600">全身症状：</strong>寒热: {visit.wenZhenInquiry.coldHeat || '无'} | 饮食: {visit.wenZhenInquiry.dietDigest || '无'} | 睡眠: {visit.wenZhenInquiry.sleep || '无'}</p>
-                      <p><strong className="text-slate-600">脉象体查：</strong><span className="text-emerald-900 font-bold">{visit.qieZhen.pulse || '无'}</span></p>
-                      {visit.qieZhen.customNote && <p className="text-emerald-900 bg-emerald-50 p-1.5 rounded border border-emerald-100"><strong>切诊补充：</strong>{visit.qieZhen.customNote}</p>}
-                    </div>
-                  </div>
-
-                  {/* Diagnosis & Formula */}
-                  <div className="bg-emerald-50/50 border border-emerald-100 rounded-xl p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="text-xs text-emerald-700 font-bold uppercase">中医诊断与辨证：</span>
-                        <div className="text-sm font-bold text-slate-900 mt-0.5">
-                          {visit.diagnosis} <span className="text-emerald-800 font-medium">({visit.syndrome})</span>
-                        </div>
-                      </div>
-                      <div className="sm:text-right">
-                        <span className="text-xs text-emerald-700 font-bold uppercase">处方：</span>
-                        <div className="text-sm font-bold text-slate-900 mt-0.5">{visit.formulaName} ({visit.dosesCount}剂)</div>
-                      </div>
-                    </div>
-
-                    {visit.pathogenesis && (
-                      <p className="text-xs text-slate-600 italic">
-                        <strong>病机分析：</strong>{visit.pathogenesis}
-                      </p>
-                    )}
-
-                    {/* Herbs Grid */}
-                    <div className="pt-2 border-t border-emerald-100">
-                      <span className="text-xs font-bold text-slate-700 block mb-1.5">处方药味：</span>
-                      <div className="flex flex-wrap gap-2">
-                        {visit.herbs.map((h, i) => (
-                          <div key={i} className="bg-white border border-emerald-200 px-2.5 py-1 rounded-lg text-xs font-medium shadow-2xs">
-                            <span className="text-slate-800 font-bold">{h.name}</span>
-                            <span className="text-emerald-700 ml-1 font-mono font-bold">{h.dosage}</span>
-                            {h.note && <span className="text-amber-700 ml-0.5">({h.note})</span>}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Attached Images Section */}
-                    {visit.images && visit.images.length > 0 && (
-                      <div className="pt-3 border-t border-emerald-100">
-                        <span className="text-xs font-bold text-emerald-900 flex items-center mb-2">
-                          <ImageIcon className="w-3.5 h-3.5 mr-1" />
-                          诊疗本地照片 (舌苔/检查单等 {visit.images.length}张)：
+                    {/* Visit Header */}
+                    <div className="flex flex-wrap items-center justify-between pb-4 border-b border-slate-100 gap-2">
+                      <div className="flex items-center space-x-3">
+                        <span className="text-xs bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg font-bold">
+                          {visit.visitType}
                         </span>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                          {visit.images.map((img, i) => (
-                            <a key={i} href={img} target="_blank" rel="noopener noreferrer" className="block aspect-square rounded-lg overflow-hidden border border-emerald-200 bg-white hover:opacity-90 transition shadow-xs">
-                              <img src={img} alt={`医案照片 ${i + 1}`} className="w-full h-full object-cover" />
-                            </a>
-                          ))}
+                        <span className="text-sm font-bold text-slate-800 flex items-center">
+                          <Calendar className="w-4 h-4 mr-1 text-emerald-700" />
+                          {visit.date}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onEditVisit(visit)}
+                          className="text-xs bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 px-3 py-1.5 rounded-xl font-medium transition flex items-center space-x-1 border border-slate-200 print:hidden whitespace-nowrap"
+                          title="修改此条看诊资料"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                          <span>修改此医案</span>
+                        </button>
+                        {onDeleteVisit && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteVisitId(visit.id)}
+                            className="text-xs bg-red-50 hover:bg-red-100 text-red-700 px-3 py-1.5 rounded-xl font-medium transition flex items-center space-x-1 border border-red-200 print:hidden whitespace-nowrap"
+                            title="删除此条看诊记录"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>删除此医案</span>
+                          </button>
+                        )}
+                        <span className="text-xs text-slate-400 font-mono">编号: {visit.id}</span>
+                      </div>
+                    </div>
+
+                    {/* 2. 诊疗记录+图片导入 */}
+                    <div className="my-4 bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3 text-xs">
+                      <span className="font-bold text-emerald-800 block">【诊疗记录+图片导入】</span>
+                      <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
+                        {examSummary || (examImages.length > 0 ? '详见下方诊疗图片' : '无')}
+                      </p>
+                      {examImages.length > 0 && (
+                        <div className="pt-2 border-t border-slate-200/80">
+                          <span className="text-xs font-bold text-emerald-900 flex items-center mb-2">
+                            <ImageIcon className="w-3.5 h-3.5 mr-1 shrink-0" />
+                            舌苔照片/患者面象/病情/医院化验单/检查报告图片 ({examImages.length}张)：
+                          </span>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {examImages.map((img, i) => (
+                              <button
+                                key={i}
+                                type="button"
+                                onClick={() => setLightboxImage(img)}
+                                className="block aspect-square rounded-lg overflow-hidden border border-slate-200 bg-white hover:opacity-90 transition shadow-xs group cursor-zoom-in relative"
+                                title="点击放大查看图片"
+                              >
+                                <img src={img} alt={`诊疗图片 ${i + 1}`} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                                <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
+                                  <span className="bg-black/60 text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold">放大</span>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
+                    </div>
 
-                    {/* Custom Content / Notes */}
-                    {visit.customContent && (
-                      <div className="pt-3 border-t border-emerald-100 text-xs text-slate-700 bg-white p-3 rounded-xl border border-emerald-200">
-                        <strong className="text-emerald-900 block mb-1">医生自定义补充与随记：</strong>
-                        <p className="whitespace-pre-wrap">{visit.customContent}</p>
+                    {/* 3. 处方用药与医嘱文字 + 图片导入 */}
+                    <div className="bg-emerald-50/50 border border-emerald-100 rounded-xl p-4 space-y-3 text-xs">
+                      <span className="font-bold text-emerald-900 block">【处方用药与医嘱文字 + 图片导入】</span>
+                      <div className="text-slate-700 bg-white p-3 rounded-xl border border-emerald-200">
+                        <p className="whitespace-pre-wrap leading-relaxed">
+                          {rxSummary || (rxImages.length > 0 ? '详见下方处方图片' : '无')}
+                        </p>
                       </div>
-                    )}
 
-                    {/* Usage & Advice */}
-                    <div className="text-xs text-slate-600 pt-2 flex flex-wrap gap-4 border-t border-emerald-100">
-                      <span><strong>煎服法：</strong>{visit.usage}</span>
-                      <span><strong>医嘱：</strong>{visit.advice}</span>
+                      {rxImages.length > 0 && (
+                        <div className="pt-2 border-t border-emerald-100">
+                          <span className="text-xs font-bold text-emerald-900 flex items-center mb-2">
+                            <ImageIcon className="w-3.5 h-3.5 mr-1 shrink-0" />
+                            手写处方笺 / 药方拍照图片 ({rxImages.length}张)：
+                          </span>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {rxImages.map((img, i) => (
+                              <button
+                                key={i}
+                                type="button"
+                                onClick={() => setLightboxImage(img)}
+                                className="block aspect-square rounded-lg overflow-hidden border border-emerald-200 bg-white hover:opacity-90 transition shadow-xs group cursor-zoom-in relative"
+                                title="点击放大查看图片"
+                              >
+                                <img src={img} alt={`处方图片 ${i + 1}`} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                                <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
+                                  <span className="bg-black/60 text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold">放大</span>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       </div>
+
+      {/* Image Preview Lightbox */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 select-none"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div
+            className="relative max-w-4xl max-h-[92vh] flex flex-col items-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              className="absolute -top-11 right-0 sm:-right-4 bg-white/20 hover:bg-white/40 text-white p-2 rounded-full backdrop-blur-md transition shadow"
+              title="关闭预览"
+              aria-label="关闭预览"
+            >
+              <X className="w-5 h-5 sm:w-6 sm:h-6" />
+            </button>
+            <img
+              src={lightboxImage}
+              alt="放大查看病历照片"
+              className="max-w-full max-h-[82vh] rounded-2xl object-contain shadow-2xl border border-white/20"
+            />
+            <div className="mt-3 flex items-center space-x-3 text-xs text-slate-300">
+              <span>点击空白处关闭</span>
+              <span>•</span>
+              <a
+                href={lightboxImage}
+                target="_blank"
+                rel="noreferrer"
+                download="沐源医话_诊疗图片.jpg"
+                className="text-amber-300 hover:text-amber-200 underline font-medium"
+              >
+                保存原图 / 新窗口查看
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Patient Confirmation Modal */}
+      <ConfirmModal
+        isOpen={Boolean(confirmDeletePatient && onDeletePatient)}
+        title="确认删除患者档案"
+        message={
+          <>
+            确认永久删除患者「<strong className="text-slate-900">{patient.name}</strong>」及名下全部{' '}
+            <strong className="text-red-600">{patientVisits.length}</strong> 条医案记录？删除后无法撤销，且会同步到云端。
+          </>
+        }
+        confirmText="确认永久删除"
+        onCancel={() => setConfirmDeletePatient(false)}
+        onConfirm={() => {
+          setConfirmDeletePatient(false);
+          onDeletePatient?.(patient.id);
+        }}
+      />
+
+      {/* Delete Visit Confirmation Modal */}
+      <ConfirmModal
+        isOpen={Boolean(confirmDeleteVisitId && onDeleteVisit)}
+        title="确认删除此医案"
+        message={(() => {
+          const target = patientVisits.find((v) => v.id === confirmDeleteVisitId);
+          return target ? (
+            <>
+              确认删除 <strong className="text-slate-900">{target.date}</strong> 的这条{' '}
+              <strong className="text-emerald-800">{target.visitType}</strong> 医案记录？删除后无法恢复。
+            </>
+          ) : (
+            '确认删除此条医案记录？删除后无法恢复。'
+          );
+        })()}
+        confirmText="确认删除"
+        onCancel={() => setConfirmDeleteVisitId(null)}
+        onConfirm={() => {
+          if (confirmDeleteVisitId) {
+            onDeleteVisit?.(confirmDeleteVisitId);
+          }
+          setConfirmDeleteVisitId(null);
+        }}
+      />
     </div>
   );
 };

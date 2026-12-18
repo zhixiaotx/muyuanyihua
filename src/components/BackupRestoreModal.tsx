@@ -13,6 +13,7 @@ import {
   Image as ImageIcon,
   Share2,
   Copy,
+  Cloud,
 } from 'lucide-react';
 import {
   exportToJson,
@@ -27,16 +28,19 @@ import {
   parseBinaryFileImport,
   ParsedImportResult,
   ExportedFilePayload,
+  ensureNativeSaved,
   redownloadExportedFile,
   shareExportedFile,
   copyExportedText,
 } from '../utils/exportImport';
+import { ConfirmModal } from './ConfirmModal';
 
 interface BackupRestoreModalProps {
   patients: Patient[];
   visits: VisitRecord[];
   onClose: () => void;
   onRestoreData: (patients: Patient[], visits: VisitRecord[]) => void;
+  onOpenCloudSync?: () => void;
 }
 
 export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
@@ -44,28 +48,52 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   visits,
   onClose,
   onRestoreData,
+  onOpenCloudSync,
 }) => {
   const [importText, setImportText] = useState('');
   const [pendingBinaryResult, setPendingBinaryResult] = useState<ParsedImportResult | null>(null);
   const [selectedFileName, setSelectedFileName] = useState('');
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [isExportingDoc, setIsExportingDoc] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
   const [lastExported, setLastExported] = useState<ExportedFilePayload | null>(null);
   const [copiedFlag, setCopiedFlag] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [pendingImportResult, setPendingImportResult] = useState<ParsedImportResult | null>(null);
 
   const totalImagesCount = visits.reduce((sum, v) => sum + (v.images?.length || 0), 0);
 
-  const runSyncExport = (fn: () => ExportedFilePayload) => {
+  const runSyncExport = async (fn: () => ExportedFilePayload) => {
     setErrorMsg('');
     setCopiedFlag(false);
     try {
-      const payload = fn();
+      const payload = await ensureNativeSaved(fn());
       setLastExported(payload);
+      if (payload.nativeError) {
+        setErrorMsg(`写入手机存储遇到问题：${payload.nativeError}，请尝试点击“系统分享”。`);
+      }
     } catch (err) {
       console.error(err);
       setErrorMsg('导出文件失败，请稍后重试。');
+    }
+  };
+
+  const handleExportDoc = async () => {
+    setErrorMsg('');
+    setCopiedFlag(false);
+    setIsExportingDoc(true);
+    try {
+      const payload = await ensureNativeSaved(await exportToDoc(patients, visits));
+      setLastExported(payload);
+      if (payload.nativeError) {
+        setErrorMsg(`写入手机存储遇到问题：${payload.nativeError}，请尝试点击“系统分享”。`);
+      }
+    } catch (err) {
+      console.error(err);
+      setErrorMsg('生成 DOC 文档失败，请检查图片数据或稍后重试。');
+    } finally {
+      setIsExportingDoc(false);
     }
   };
 
@@ -74,8 +102,11 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     setCopiedFlag(false);
     setIsExportingDocx(true);
     try {
-      const payload = await exportToDocx(patients, visits);
+      const payload = await ensureNativeSaved(await exportToDocx(patients, visits));
       setLastExported(payload);
+      if (payload.nativeError) {
+        setErrorMsg(`写入手机存储遇到问题：${payload.nativeError}，请尝试点击“系统分享”。`);
+      }
     } catch (err) {
       console.error(err);
       setErrorMsg('生成 DOCX 文档失败，请检查图片数据或稍后重试。');
@@ -89,7 +120,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     setErrorMsg('');
     const res = await shareExportedFile(lastExported);
     if (res === 'unsupported') {
-      redownloadExportedFile(lastExported);
+      await redownloadExportedFile(lastExported);
       setErrorMsg('当前浏览环境不支持直接系统分享，已重新触发下载；如仍无效请点击“复制内容”。');
     }
   };
@@ -105,12 +136,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     }
   };
 
-  const applyImportResult = (result: ParsedImportResult) => {
-    const modeLabel = importMode === 'replace' ? '覆盖替换当前全部数据' : '合并追加到现有数据';
-    const summary = `解析成功（格式：${result.sourceFormat}）\n• 患者：${result.patients.length} 位\n• 医案：${result.visits.length} 条\n• 随附诊疗图片：${result.imageCount} 张\n\n确认以【${modeLabel}】方式导入吗？`;
-
-    if (!window.confirm(summary)) return;
-
+  const executeImportResult = (result: ParsedImportResult) => {
     if (importMode === 'replace' && result.mode === 'structured') {
       onRestoreData(result.patients, result.visits);
     } else {
@@ -136,6 +162,10 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案及 ${result.imageCount} 张诊疗图片！`
     );
     setTimeout(() => onClose(), 1600);
+  };
+
+  const applyImportResult = (result: ParsedImportResult) => {
+    setPendingImportResult(result);
   };
 
   const handleImport = () => {
@@ -229,7 +259,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              以下任意格式均会将患者档案、四诊处方及**本地存储的舌苔照片/检查单图片**一起完整导出：
+              以下任意格式均会将患者档案、诊疗记录及处方用药（含图片）完整导出（共 3 大板块）：
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
               <button
@@ -242,11 +272,12 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToDoc(patients, visits))}
-                className="bg-blue-700 hover:bg-blue-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
+                onClick={handleExportDoc}
+                disabled={isExportingDoc}
+                className="bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileType2 className="w-3.5 h-3.5 shrink-0" />
-                <span>DOC 文档</span>
+                <span>{isExportingDoc ? '生成中...' : 'DOC 文档'}</span>
               </button>
               <button
                 type="button"
@@ -306,8 +337,10 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                     <p className="text-xs font-bold text-emerald-900 truncate">
                       已生成导出：{lastExported.filename}（{lastExported.sizeLabel}）
                     </p>
-                    <p className="text-[11px] text-emerald-700 mt-0.5">
-                      手机浏览器或App内如未自动弹出下载，可点击下方按钮保存或分享：
+                    <p className="text-[11px] text-emerald-700 mt-0.5 break-all">
+                      {lastExported.savedLocation
+                        ? `已保存至：${lastExported.savedLocation}`
+                        : '手机浏览器或App内如未自动弹出下载，可点击下方按钮保存或分享：'}
                     </p>
                   </div>
                   <button
@@ -325,7 +358,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                     className="bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1"
                   >
                     <Share2 className="w-3.5 h-3.5" />
-                    <span>系统分享 / 存到手机</span>
+                    <span>系统分享 / 存到微信或WPS</span>
                   </button>
                   <button
                     type="button"
@@ -333,7 +366,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                     className="bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>再次下载</span>
+                    <span>再次保存</span>
                   </button>
                   {lastExported.isText && (
                     <button
@@ -349,6 +382,30 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </div>
             )}
           </div>
+
+          {onOpenCloudSync && (
+            <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0 flex-1">
+                <h4 className="font-bold text-emerald-900 text-sm flex items-center space-x-1.5">
+                  <Cloud className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>WebDAV / S3 云端自动同步与本机时光机快照</span>
+                </h4>
+                <p className="text-[11px] text-emerald-800 leading-relaxed">
+                  支持坚果云、Alist、Nextcloud、MinIO、Cloudflare R2 与 AES-256-GCM 端到端加密，手机与电脑多端自动合并。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenCloudSync();
+                }}
+                className="bg-emerald-800 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition shadow-xs whitespace-nowrap shrink-0"
+              >
+                进入云端同步中心
+              </button>
+            </div>
+          )}
 
           {/* Import Section (All Formats + Images) */}
           <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
@@ -412,6 +469,40 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={Boolean(pendingImportResult)}
+        title="确认导入医案数据"
+        message={
+          pendingImportResult ? (
+            <div className="space-y-1.5">
+              <p>
+                解析成功（格式：<strong className="text-emerald-800">{pendingImportResult.sourceFormat}</strong>）：
+              </p>
+              <p>
+                • 患者：<strong>{pendingImportResult.patients.length}</strong> 位｜医案：<strong>{pendingImportResult.visits.length}</strong> 条｜图片：<strong>{pendingImportResult.imageCount}</strong> 张
+              </p>
+              <p>
+                确认以「<strong className={importMode === 'replace' ? 'text-amber-700' : 'text-emerald-800'}>
+                  {importMode === 'replace' ? '覆盖替换当前全部数据' : '合并追加到现有数据'}
+                </strong>」方式导入吗？
+              </p>
+            </div>
+          ) : (
+            ''
+          )
+        }
+        confirmText="确认导入"
+        variant={importMode === 'replace' ? 'danger' : 'primary'}
+        onCancel={() => setPendingImportResult(null)}
+        onConfirm={() => {
+          if (pendingImportResult) {
+            const target = pendingImportResult;
+            setPendingImportResult(null);
+            executeImportResult(target);
+          }
+        }}
+      />
     </div>
   );
 };

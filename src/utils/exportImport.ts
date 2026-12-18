@@ -10,6 +10,9 @@ import {
   BorderStyle,
   ShadingType,
 } from 'docx';
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { Patient, VisitRecord } from '../types';
 
 export interface ParsedImportResult {
@@ -38,6 +41,11 @@ export interface ExportedFilePayload {
   mimeType: string;
   sizeLabel: string;
   isText: boolean;
+  nativeUri?: string;
+  cacheUri?: string;
+  savedLocation?: string;
+  nativeError?: string;
+  nativeSavePromise?: Promise<ExportedFilePayload>;
 }
 
 const formatByteSize = (bytes: number): string => {
@@ -49,6 +57,94 @@ const formatByteSize = (bytes: number): string => {
 const isTextExportFilename = (filename: string): boolean =>
   /\.(json|txt|md|csv|html|htm)$/i.test(filename);
 
+const blobToBase64 = (blob: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const res = reader.result as string;
+      const commaIdx = res.indexOf(',');
+      resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
+    };
+    reader.onerror = () => reject(reader.error || new Error('读取导出文件流失败'));
+    reader.readAsDataURL(blob);
+  });
+
+const saveBlobToNativeDevice = async (
+  blob: Blob,
+  filename: string
+): Promise<{ nativeUri?: string; cacheUri?: string; savedLocation?: string; nativeError?: string }> => {
+  const safeName = filename.replace(/[\\/:*?"<>|]/g, '_');
+  try {
+    const base64Data = await blobToBase64(blob);
+    let cacheUri: string | undefined;
+    let nativeUri: string | undefined;
+    let savedLocation: string | undefined;
+
+    // 1. Write to Cache first (zero permission required on Android 7-15, guaranteed Share.share compatibility)
+    try {
+      const cacheRes = await Filesystem.writeFile({
+        path: `exports/${safeName}`,
+        data: base64Data,
+        directory: Directory.Cache,
+        recursive: true,
+      });
+      cacheUri = cacheRes.uri;
+    } catch (cacheErr) {
+      console.warn('Cache write failed:', cacheErr);
+    }
+
+    // 2. Write to public Documents/沐源医话 folder so user sees exported JSON/TXT/MD/DOC/XLSX/CSV/HTML in File Manager
+    try {
+      const perm = await Filesystem.checkPermissions();
+      if (perm.publicStorage !== 'granted') {
+        await Filesystem.requestPermissions().catch(() => null);
+      }
+      const docRes = await Filesystem.writeFile({
+        path: `沐源医话/${safeName}`,
+        data: base64Data,
+        directory: Directory.Documents,
+        recursive: true,
+      });
+      nativeUri = docRes.uri;
+      savedLocation = `手机「文档 (Documents) / 沐源医话 / ${safeName}」`;
+    } catch {
+      // Fallback to app private Data directory on restricted older Android ROMs
+      try {
+        const dataRes = await Filesystem.writeFile({
+          path: `沐源医话/${safeName}`,
+          data: base64Data,
+          directory: Directory.Data,
+          recursive: true,
+        });
+        nativeUri = dataRes.uri;
+        savedLocation = `应用文档目录 / 沐源医话 / ${safeName}（建议点下方“系统分享”转发或另存）`;
+      } catch (dataErr) {
+        console.warn('Data directory write failed:', dataErr);
+      }
+    }
+
+    return {
+      nativeUri: nativeUri || cacheUri,
+      cacheUri: cacheUri || nativeUri,
+      savedLocation:
+        savedLocation || (cacheUri ? `已缓存至临时分享区：${safeName}，请点下方系统分享保存` : undefined),
+    };
+  } catch (err) {
+    return {
+      nativeError: err instanceof Error ? err.message : '安卓原生文件写入失败',
+    };
+  }
+};
+
+export const ensureNativeSaved = async (
+  payload: ExportedFilePayload
+): Promise<ExportedFilePayload> => {
+  if (payload.nativeSavePromise) {
+    return payload.nativeSavePromise;
+  }
+  return payload;
+};
+
 export const triggerDownload = (blob: Blob, filename: string): ExportedFilePayload => {
   const mimeType = blob.type || 'application/octet-stream';
   const payload: ExportedFilePayload = {
@@ -58,6 +154,17 @@ export const triggerDownload = (blob: Blob, filename: string): ExportedFilePaylo
     sizeLabel: formatByteSize(blob.size),
     isText: isTextExportFilename(filename),
   };
+
+  if (Capacitor.isNativePlatform()) {
+    payload.nativeSavePromise = saveBlobToNativeDevice(blob, filename).then((res) => {
+      payload.nativeUri = res.nativeUri;
+      payload.cacheUri = res.cacheUri;
+      payload.savedLocation = res.savedLocation;
+      payload.nativeError = res.nativeError;
+      return payload;
+    });
+    return payload;
+  }
 
   try {
     const url = URL.createObjectURL(blob);
@@ -82,13 +189,53 @@ export const triggerDownload = (blob: Blob, filename: string): ExportedFilePaylo
   return payload;
 };
 
-export const redownloadExportedFile = (payload: ExportedFilePayload): void => {
-  triggerDownload(payload.blob, payload.filename);
+export const redownloadExportedFile = async (
+  payload: ExportedFilePayload
+): Promise<ExportedFilePayload> => {
+  if (Capacitor.isNativePlatform()) {
+    const updated = await ensureNativeSaved(triggerDownload(payload.blob, payload.filename));
+    return updated;
+  }
+  return triggerDownload(payload.blob, payload.filename);
 };
 
 export const shareExportedFile = async (
   payload: ExportedFilePayload
 ): Promise<'shared' | 'aborted' | 'unsupported'> => {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const saved = await ensureNativeSaved(payload);
+      const shareUri = saved.cacheUri || saved.nativeUri;
+      if (shareUri) {
+        await Share.share({
+          title: saved.filename,
+          text: `沐源医话导出档案：${saved.filename}`,
+          files: [shareUri],
+          dialogTitle: '分享或另存到微信 / WPS / 文件管理',
+        });
+        return 'shared';
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/cancel/i.test(msg)) {
+        return 'aborted';
+      }
+      // Fallback to sharing URL or text below
+      if (payload.cacheUri || payload.nativeUri) {
+        try {
+          await Share.share({
+            title: payload.filename,
+            url: payload.cacheUri || payload.nativeUri,
+            dialogTitle: '分享或另存导出文件',
+          });
+          return 'shared';
+        } catch {
+          // continue
+        }
+      }
+    }
+  }
+
   if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
     return 'unsupported';
   }
@@ -171,107 +318,438 @@ const getExportPrefix = (filePrefix?: string) => {
   return cleaned ? `沐源医话_${cleaned}` : '沐源医话';
 };
 
-// 1. JSON Export
+export interface CleanExportVisitRecord {
+  id: string;
+  patientId: string;
+  patientName: string;
+  date: string;
+  visitType: '初诊' | '复诊';
+  examRecord: string;
+  prescriptionRecord: string;
+  sectionImages: {
+    exam: string[];
+    prescription: string[];
+  };
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+const getVisitSectionImages = (
+  v: Partial<VisitRecord> & { sectionImages?: { exam?: string[]; diagnosis?: string[]; prescription?: string[] } }
+): { exam: string[]; prescription: string[]; all: string[] } => {
+  const examRaw = [
+    ...(v.sectionImages?.exam || []),
+    ...(v.sectionImages?.diagnosis || []),
+  ].filter(Boolean);
+  const rxRaw = (v.sectionImages?.prescription || []).filter(Boolean);
+  const examSet = new Set(examRaw);
+  const rxSet = new Set(rxRaw);
+  const uncategorized = (v.images || []).filter((img) => img && !examSet.has(img) && !rxSet.has(img));
+  const exam = Array.from(new Set([...examRaw, ...uncategorized]));
+  const prescription = Array.from(rxSet);
+  const all = Array.from(new Set([...exam, ...prescription]));
+  return { exam, prescription, all };
+};
+
+const cleanDummyValue = (val: string | undefined, dummies: string[]): string => {
+  const trimmed = (val || '').trim();
+  if (!trimmed || dummies.includes(trimmed)) return '';
+  return trimmed;
+};
+
+const stripSectionNumberPrefix = (text: string): string =>
+  text
+    .replace(/^(?:\d+[.、]\s*)(?=(?:患者档案|患者信息|诊疗记录|处方用药与医嘱))/gm, '')
+    .trim();
+
+const cleanLegacyExamText = (raw: string): string => {
+  const text = stripSectionNumberPrefix(raw);
+  if (!text) return '';
+  const cleanedLines = text
+    .split('\n')
+    .filter((line) => {
+      const l = line.trim();
+      if (!l) return true;
+      if (/^望诊[：:]\s*面色\s*无[，,]\s*神态\s*无[，,]\s*舌质\s*无[，,]\s*(?:舌?苔\s*无)?$/i.test(l)) return false;
+      if (/^闻诊[：:]\s*语音\s*无[，,]\s*呼吸\s*无$/i.test(l)) return false;
+      if (/^切诊[：:]\s*脉象\s*无[，,]\s*腹诊\s*无$/i.test(l)) return false;
+      if (/^中医诊断[：:]\s*详见病历记录[（(]\s*[）)]$/i.test(l)) return false;
+      return true;
+    });
+  const joined = cleanedLines.join('\n').trim();
+  if (joined === '无' || joined === '暂无' || joined === '详见导入内容') return '';
+  return joined;
+};
+
+const cleanLegacyPrescriptionText = (raw: string): string => {
+  const text = stripSectionNumberPrefix(raw);
+  if (!text) return '';
+  const cleanedLines = text
+    .split('\n')
+    .filter((line) => {
+      const l = line.trim();
+      if (!l) return true;
+      if (/^(?:处方[：:]\s*)?自拟方(?:（\d+剂）|\(\d+剂\))?$/i.test(l)) return false;
+      if (/^药味组成[：:]?\s*$/i.test(l)) return false;
+      if (/^煎服法[：:]\s*水煎服(?:\s*[｜|]\s*医嘱[：:]?\s*)?$/i.test(l)) return false;
+      return true;
+    });
+  const joined = cleanedLines.join('\n').trim();
+  if (joined === '无' || joined === '暂无') return '';
+  return joined;
+};
+
+export const normalizeVisitRecord = (raw: VisitRecord | CleanExportVisitRecord | Record<string, unknown>): VisitRecord => {
+  const obj = raw as Record<string, unknown>;
+  const secImgObj = (obj.sectionImages || {}) as {
+    exam?: string[];
+    diagnosis?: string[];
+    prescription?: string[];
+  };
+  const imgs = getVisitSectionImages({
+    images: Array.isArray(obj.images) ? (obj.images as string[]) : [],
+    sectionImages: secImgObj,
+  });
+
+  // Clean 3-div format (examRecord / prescriptionRecord)
+  if ('examRecord' in obj || 'prescriptionRecord' in obj) {
+    const examRecord = cleanLegacyExamText(String(obj.examRecord || ''));
+    const prescriptionRecord = cleanLegacyPrescriptionText(String(obj.prescriptionRecord || ''));
+    return {
+      id: String(obj.id || `v-${Date.now()}`),
+      patientId: String(obj.patientId || ''),
+      patientName: String(obj.patientName || ''),
+      date: String(obj.date || ''),
+      visitType: obj.visitType === '初诊' ? '初诊' : '复诊',
+      wangZhen: { complexion: '', spirit: '', tongueBody: '', tongueCoat: '' },
+      wenZhen: { voice: '', breath: '' },
+      wenZhenInquiry: {
+        chiefComplaint: '',
+        presentIllness: examRecord,
+        coldHeat: '',
+        sweat: '',
+        headBody: '',
+        dietDigest: '',
+        sleep: '',
+        stoolsUrine: '',
+      },
+      qieZhen: { pulse: '' },
+      diagnosis: '',
+      syndrome: '',
+      pathogenesis: '',
+      formulaName: '',
+      herbs: [],
+      dosesCount: 0,
+      usage: '',
+      advice: '',
+      images: imgs.all,
+      sectionImages: {
+        exam: imgs.exam,
+        prescription: imgs.prescription,
+      },
+      customContent: prescriptionRecord,
+      createdAt: typeof obj.createdAt === 'number' ? obj.createdAt : undefined,
+      updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : undefined,
+    };
+  }
+
+  // Legacy VisitRecord cleanup: strip auto-generated dummy defaults
+  const v = raw as VisitRecord;
+  const presentIllness = cleanLegacyExamText(
+    cleanDummyValue(v.wenZhenInquiry?.presentIllness, ['无', '暂无', '详见导入内容'])
+  );
+  const chiefRaw = cleanDummyValue(v.wenZhenInquiry?.chiefComplaint, ['无', '详见附图', '详见导入内容']);
+  const chiefComplaint =
+    presentIllness && (chiefRaw === presentIllness || presentIllness.includes(chiefRaw))
+      ? ''
+      : chiefRaw;
+
+  const hasHerbs = Array.isArray(v.herbs) && v.herbs.length > 0;
+  const customContent = cleanLegacyPrescriptionText(v.customContent || '');
+  const cleanDiagnosis = cleanDummyValue(v.diagnosis, ['详见病历记录', '中医杂病', '无']);
+  const cleanFormulaName =
+    customContent && !hasHerbs
+      ? ''
+      : cleanDummyValue(v.formulaName, ['自拟方', '详见处方图片', '无']);
+  const cleanUsage =
+    !hasHerbs && (v.usage || '').trim() === '水煎服'
+      ? ''
+      : cleanDummyValue(v.usage, ['无']);
+  const cleanDosesCount = cleanFormulaName || hasHerbs ? v.dosesCount || 0 : 0;
+
+  return {
+    ...v,
+    wangZhen: {
+      complexion: cleanDummyValue(v.wangZhen?.complexion, ['无']),
+      spirit: cleanDummyValue(v.wangZhen?.spirit, ['无']),
+      tongueBody: cleanDummyValue(v.wangZhen?.tongueBody, ['无']),
+      tongueCoat: cleanDummyValue(v.wangZhen?.tongueCoat, ['无']),
+      ...(v.wangZhen?.sublingual ? { sublingual: cleanDummyValue(v.wangZhen.sublingual, ['无']) } : {}),
+      ...(v.wangZhen?.other ? { other: cleanDummyValue(v.wangZhen.other, ['无']) } : {}),
+      ...(v.wangZhen?.customNote ? { customNote: v.wangZhen.customNote.trim() } : {}),
+    },
+    wenZhen: {
+      voice: cleanDummyValue(v.wenZhen?.voice, ['无']),
+      breath: cleanDummyValue(v.wenZhen?.breath, ['无']),
+      ...(v.wenZhen?.odor ? { odor: cleanDummyValue(v.wenZhen.odor, ['无']) } : {}),
+      ...(v.wenZhen?.customNote ? { customNote: v.wenZhen.customNote.trim() } : {}),
+    },
+    wenZhenInquiry: {
+      chiefComplaint,
+      presentIllness,
+      coldHeat: cleanDummyValue(v.wenZhenInquiry?.coldHeat, ['无']),
+      sweat: cleanDummyValue(v.wenZhenInquiry?.sweat, ['无']),
+      headBody: cleanDummyValue(v.wenZhenInquiry?.headBody, ['无']),
+      dietDigest: cleanDummyValue(v.wenZhenInquiry?.dietDigest, ['无']),
+      sleep: cleanDummyValue(v.wenZhenInquiry?.sleep, ['无']),
+      stoolsUrine: cleanDummyValue(v.wenZhenInquiry?.stoolsUrine, ['无']),
+      ...(v.wenZhenInquiry?.women ? { women: v.wenZhenInquiry.women.trim() } : {}),
+      ...(v.wenZhenInquiry?.customNote ? { customNote: v.wenZhenInquiry.customNote.trim() } : {}),
+    },
+    qieZhen: {
+      pulse: cleanDummyValue(v.qieZhen?.pulse, ['无']),
+      ...(v.qieZhen?.abdomen ? { abdomen: cleanDummyValue(v.qieZhen.abdomen, ['无']) } : {}),
+      ...(v.qieZhen?.meridian ? { meridian: cleanDummyValue(v.qieZhen.meridian, ['无']) } : {}),
+      ...(v.qieZhen?.customNote ? { customNote: v.qieZhen.customNote.trim() } : {}),
+    },
+    diagnosis: cleanDiagnosis,
+    syndrome: cleanDummyValue(v.syndrome, ['无', '气血阴阳失调']),
+    pathogenesis: cleanDummyValue(v.pathogenesis, ['无']),
+    formulaName: cleanFormulaName,
+    dosesCount: cleanDosesCount,
+    usage: cleanUsage,
+    advice: cleanDummyValue(v.advice, ['无']),
+    customContent,
+    images: imgs.all,
+    sectionImages: {
+      exam: imgs.exam,
+      prescription: imgs.prescription,
+    },
+  };
+};
+
+export const getVisitExamSummaryText = (v: VisitRecord): string => {
+  const parts: string[] = [];
+  const presentIllness = cleanDummyValue(v.wenZhenInquiry?.presentIllness, ['无', '暂无', '详见导入内容']);
+  const chiefComplaint = cleanDummyValue(v.wenZhenInquiry?.chiefComplaint, ['无', '详见附图', '详见导入内容']);
+
+  if (presentIllness) {
+    if (chiefComplaint && chiefComplaint !== presentIllness && !presentIllness.includes(chiefComplaint)) {
+      parts.push(`主诉：${chiefComplaint}`);
+    }
+    parts.push(presentIllness);
+  } else if (chiefComplaint) {
+    parts.push(chiefComplaint);
+  }
+
+  const wang = [
+    cleanDummyValue(v.wangZhen?.complexion, ['无']) && `面色 ${v.wangZhen.complexion.trim()}`,
+    cleanDummyValue(v.wangZhen?.spirit, ['无']) && `神态 ${v.wangZhen.spirit.trim()}`,
+    cleanDummyValue(v.wangZhen?.tongueBody, ['无']) && `舌质 ${v.wangZhen.tongueBody.trim()}`,
+    cleanDummyValue(v.wangZhen?.tongueCoat, ['无']) && `舌苔 ${v.wangZhen.tongueCoat.trim()}`,
+    v.wangZhen?.customNote?.trim(),
+  ]
+    .filter(Boolean)
+    .join('，');
+  if (wang) parts.push(`望诊：${wang}`);
+
+  const wen = [
+    cleanDummyValue(v.wenZhen?.voice, ['无']) && `语音 ${v.wenZhen.voice.trim()}`,
+    cleanDummyValue(v.wenZhen?.breath, ['无']) && `呼吸 ${v.wenZhen.breath.trim()}`,
+    v.wenZhen?.customNote?.trim(),
+  ]
+    .filter(Boolean)
+    .join('，');
+  if (wen) parts.push(`闻诊：${wen}`);
+
+  const inqExtra = [
+    cleanDummyValue(v.wenZhenInquiry?.coldHeat, ['无']) && `寒热 ${v.wenZhenInquiry.coldHeat.trim()}`,
+    cleanDummyValue(v.wenZhenInquiry?.dietDigest, ['无']) && `饮食 ${v.wenZhenInquiry.dietDigest.trim()}`,
+    cleanDummyValue(v.wenZhenInquiry?.sleep, ['无']) && `睡眠 ${v.wenZhenInquiry.sleep.trim()}`,
+    v.wenZhenInquiry?.customNote?.trim(),
+  ]
+    .filter(Boolean)
+    .join('，');
+  if (inqExtra) parts.push(`问诊补充：${inqExtra}`);
+
+  const qie = [
+    cleanDummyValue(v.qieZhen?.pulse, ['无']) && `脉象 ${v.qieZhen.pulse.trim()}`,
+    cleanDummyValue(v.qieZhen?.abdomen, ['无']) && `腹诊 ${v.qieZhen.abdomen?.trim()}`,
+    v.qieZhen?.customNote?.trim(),
+  ]
+    .filter(Boolean)
+    .join('，');
+  if (qie) parts.push(`切诊：${qie}`);
+
+  const combinedText = parts.join('\n');
+  const diag = cleanDummyValue(v.diagnosis, ['详见病历记录', '中医杂病', '无']);
+  const syn = cleanDummyValue(v.syndrome, ['无', '气血阴阳失调']);
+  if (diag && !combinedText.includes(diag)) {
+    parts.push(`诊断：${diag}${syn ? `（${syn}）` : ''}`);
+  }
+  const patho = cleanDummyValue(v.pathogenesis, ['无']);
+  if (patho && !combinedText.includes(patho)) {
+    parts.push(`病机分析：${patho}`);
+  }
+  return parts.join('\n').trim();
+};
+
+export const getVisitPrescriptionSummaryText = (v: VisitRecord): string => {
+  const custom = (v.customContent || '').trim();
+  const hasHerbs = Array.isArray(v.herbs) && v.herbs.length > 0;
+  if (custom && !hasHerbs) {
+    return custom;
+  }
+
+  const parts: string[] = [];
+  const formula = cleanDummyValue(v.formulaName, ['自拟方', '详见处方图片', '无']);
+  if (formula) {
+    parts.push(v.dosesCount > 0 ? `${formula}（${v.dosesCount}剂）` : formula);
+  }
+  if (hasHerbs) {
+    parts.push(
+      v.herbs.map((h) => `${h.name} ${h.dosage}${h.note ? `(${h.note})` : ''}`).join('；')
+    );
+  }
+  const usage = cleanDummyValue(v.usage, ['无']);
+  if (usage && (hasHerbs || formula || usage !== '水煎服')) {
+    parts.push(`煎服法：${usage}`);
+  }
+  const advice = cleanDummyValue(v.advice, ['无']);
+  if (advice) parts.push(`医嘱：${advice}`);
+  if (custom && !parts.join('\n').includes(custom)) {
+    parts.push(custom);
+  }
+  return parts.join('\n').trim();
+};
+
+export const toCleanExportVisit = (v: VisitRecord): CleanExportVisitRecord => {
+  const imgs = getVisitSectionImages(v);
+  return {
+    id: v.id,
+    patientId: v.patientId,
+    patientName: v.patientName,
+    date: v.date,
+    visitType: v.visitType,
+    examRecord: getVisitExamSummaryText(v),
+    prescriptionRecord: getVisitPrescriptionSummaryText(v),
+    sectionImages: {
+      exam: imgs.exam,
+      prescription: imgs.prescription,
+    },
+    ...(v.createdAt !== undefined ? { createdAt: v.createdAt } : {}),
+    ...(v.updatedAt !== undefined ? { updatedAt: v.updatedAt } : {}),
+  };
+};
+
+// 1. JSON Export (strictly 3-div schema without legacy four-diag / dummy prescription boilerplate)
 export const exportToJson = (
   patients: Patient[],
   visits: VisitRecord[],
   filePrefix?: string
 ): ExportedFilePayload => {
+  const cleanVisits = visits.map(normalizeVisitRecord).map(toCleanExportVisit);
   const data = {
     app: '沐源医话',
-    version: '2.0',
+    version: '3.0',
     exportDate: new Date().toISOString(),
     patients,
-    visits,
+    visits: cleanVisits,
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
   return triggerDownload(blob, `${getExportPrefix(filePrefix)}_完整备份_${getDateTimeStamp()}.json`);
 };
 
-// 2. TXT Export (includes embedded Base64 image data lines)
+// 2. TXT Export (exports strictly the 3 form sections + lossless embedded clean JSON)
 export const exportToTxt = (
   patients: Patient[],
   visits: VisitRecord[],
   filePrefix?: string
 ): ExportedFilePayload => {
+  const normalizedVisits = visits.map(normalizeVisitRecord);
+  const cleanVisits = normalizedVisits.map(toCleanExportVisit);
   let txt = `【沐源医话 - 中医电子医案完整导出（含诊疗图片）】\n`;
   txt += `导出时间: ${new Date().toLocaleString()}\n`;
-  txt += `患者总数: ${patients.length} 位 | 医案总数: ${visits.length} 诊\n\n`;
+  txt += `患者总数: ${patients.length} 位 | 医案总数: ${cleanVisits.length} 诊\n\n`;
 
   patients.forEach((p) => {
     txt += `==================================================\n`;
-    txt += `患者姓名: ${p.name} | 性别: ${p.gender} | 年龄: ${p.age} | 电话: ${p.phone || '无'}\n`;
-    txt += `标签: ${p.tags.join(', ')} | 过敏史: ${p.allergies || '无'} | 建档日期: ${p.firstVisitDate}\n`;
-    const pVisits = visits.filter((v) => v.patientId === p.id);
+    txt += `[患者档案] 姓名: ${p.name} | 性别: ${p.gender} | 年龄: ${p.age}岁 | 电话: ${p.phone || '无'}\n`;
+    txt += `标签: ${p.tags.join(', ') || '无'} | 过敏史: ${p.allergies || '无'} | 住址: ${p.address || '无'} | 建档日期: ${p.firstVisitDate}\n`;
+    const pVisits = normalizedVisits.filter((v) => v.patientId === p.id);
     txt += `就诊记录 (${pVisits.length}次):\n`;
-    pVisits.forEach((v, idx) => {
-      txt += `  [${idx + 1}] ${v.date} (${v.visitType}) [医案ID:${v.id}]\n`;
-      txt += `      主诉: ${v.wenZhenInquiry.chiefComplaint || '无'}\n`;
-      txt += `      现病史: ${v.wenZhenInquiry.presentIllness || '无'}\n`;
-      txt += `      望诊: 面色 ${v.wangZhen.complexion || '无'}, 神态 ${v.wangZhen.spirit || '无'}, 舌质 ${v.wangZhen.tongueBody || '无'}, 苔 ${v.wangZhen.tongueCoat || '无'}${v.wangZhen.customNote ? ` | 望诊补充: ${v.wangZhen.customNote}` : ''}\n`;
-      txt += `      闻诊: 语音 ${v.wenZhen.voice || '无'}, 呼吸 ${v.wenZhen.breath || '无'}${v.wenZhen.customNote ? ` | 闻诊补充: ${v.wenZhen.customNote}` : ''}\n`;
-      txt += `      问诊补充: ${v.wenZhenInquiry.customNote || '无'}\n`;
-      txt += `      切诊: 脉象 ${v.qieZhen.pulse || '无'}, 腹诊 ${v.qieZhen.abdomen || '无'}${v.qieZhen.customNote ? ` | 切诊补充: ${v.qieZhen.customNote}` : ''}\n`;
-      txt += `      诊断: ${v.diagnosis} (${v.syndrome})\n`;
-      txt += `      方剂: ${v.formulaName} (${v.dosesCount}剂)\n`;
-      txt += `      药味: ${v.herbs.map((h) => `${h.name}${h.dosage}${h.note ? `(${h.note})` : ''}`).join(', ')}\n`;
-      txt += `      煎服法: ${v.usage} | 医嘱: ${v.advice}\n`;
-      if (v.customContent) {
-        txt += `      医生自定义随记: ${v.customContent}\n`;
+    pVisits.forEach((v) => {
+      const imgs = getVisitSectionImages(v);
+      const examText = getVisitExamSummaryText(v) || '无';
+      const rxText = getVisitPrescriptionSummaryText(v) || '无';
+      txt += `  [就诊记录] 就诊日期: ${v.date} | 类型: ${v.visitType} | 医案ID: ${v.id}\n`;
+      txt += `  [诊疗记录+图片导入]\n${examText
+        .split('\n')
+        .map((l) => `      ${l}`)
+        .join('\n')}\n`;
+      if (imgs.exam.length > 0) {
+        txt += `      诊疗图片（舌苔照片/患者面象/病情/医院化验单/检查报告图片，共 ${imgs.exam.length} 张）:\n`;
+        imgs.exam.forEach((img) => {
+          txt += `      [EXAM_IMAGE]: ${img}\n`;
+        });
       }
-      if (v.images && v.images.length > 0) {
-        txt += `      诊疗图片 (${v.images.length}张):\n`;
-        v.images.forEach((img, imgIdx) => {
-          txt += `      [IMAGE_${imgIdx + 1}]: ${img}\n`;
+      txt += `  [处方用药与医嘱文字+图片导入]\n${rxText
+        .split('\n')
+        .map((l) => `      ${l}`)
+        .join('\n')}\n`;
+      if (imgs.prescription.length > 0) {
+        txt += `      处方图片（手写处方笺/药方拍照图片，共 ${imgs.prescription.length} 张）:\n`;
+        imgs.prescription.forEach((img) => {
+          txt += `      [RX_IMAGE]: ${img}\n`;
         });
       }
     });
     txt += `\n`;
   });
 
-  // Append structured payload marker at the end for lossless round-trip import
-  txt += `\n<!--MUYUAN_JSON_START-->\n${JSON.stringify({ patients, visits })}\n<!--MUYUAN_JSON_END-->\n`;
+  txt += `\n<!--MUYUAN_JSON_START-->\n${JSON.stringify({ patients, visits: cleanVisits })}\n<!--MUYUAN_JSON_END-->\n`;
 
   const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
   return triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案文本含图_${getDateTimeStamp()}.txt`);
 };
 
-// 3. Markdown Export (.md, embeds Markdown base64 images)
+// 3. Markdown Export (.md, exports strictly the 3 form sections + Markdown base64 images + clean lossless JSON)
 export const exportToMd = (
   patients: Patient[],
   visits: VisitRecord[],
   filePrefix?: string
 ): ExportedFilePayload => {
+  const normalizedVisits = visits.map(normalizeVisitRecord);
+  const cleanVisits = normalizedVisits.map(toCleanExportVisit);
   let md = `# 沐源医话 - 中医电子医案档案\n\n`;
-  md += `> 导出时间: ${new Date().toLocaleString()} | 患者总数: ${patients.length} | 医案总数: ${visits.length}\n\n`;
+  md += `> 导出时间: ${new Date().toLocaleString()} | 患者总数: ${patients.length} | 医案总数: ${cleanVisits.length}\n\n`;
 
   patients.forEach((p) => {
-    md += `## 患者: ${p.name} (${p.gender}, ${p.age}岁)\n\n`;
+    md += `## 患者档案：${p.name} (${p.gender}, ${p.age}岁)\n\n`;
     md += `- **电话**: ${p.phone || '无'}\n`;
-    md += `- **临床标签**: ${p.tags.join(', ')}\n`;
+    md += `- **临床标签**: ${p.tags.join(', ') || '无'}\n`;
     md += `- **过敏史**: ${p.allergies || '无'}\n`;
+    md += `- **住址**: ${p.address || '无'}\n`;
     md += `- **建档日期**: ${p.firstVisitDate}\n\n`;
-    const pVisits = visits.filter((v) => v.patientId === p.id);
+    const pVisits = normalizedVisits.filter((v) => v.patientId === p.id);
     md += `### 诊疗时间轴\n\n`;
     pVisits.forEach((v) => {
-      md += `#### ${v.date} [${v.visitType}]\n\n`;
-      md += `- **主诉**: ${v.wenZhenInquiry.chiefComplaint || '无'}\n`;
-      md += `- **现病史**: ${v.wenZhenInquiry.presentIllness || '无'}\n`;
-      md += `- **四诊摘要**: 面色 ${v.wangZhen.complexion || '无'} | 舌质 ${v.wangZhen.tongueBody || '无'}, 苔 ${v.wangZhen.tongueCoat || '无'} | 脉象 ${v.qieZhen.pulse || '无'}\n`;
-      if (v.wangZhen.customNote) md += `- **望诊补充**: ${v.wangZhen.customNote}\n`;
-      if (v.wenZhen.customNote) md += `- **闻诊补充**: ${v.wenZhen.customNote}\n`;
-      if (v.wenZhenInquiry.customNote) md += `- **问诊补充**: ${v.wenZhenInquiry.customNote}\n`;
-      if (v.qieZhen.customNote) md += `- **切诊补充**: ${v.qieZhen.customNote}\n`;
-      md += `- **中医诊断**: **${v.diagnosis}** (${v.syndrome})\n`;
-      md += `- **处方**: ${v.formulaName} (${v.dosesCount}剂)\n`;
-      md += `  - **药味**: ${v.herbs.map((h) => `\`${h.name} ${h.dosage}${h.note ? `(${h.note})` : ''}\``).join(', ')}\n`;
-      md += `- **煎服法**: ${v.usage}\n`;
-      md += `- **医嘱**: ${v.advice}\n`;
-      if (v.customContent) md += `- **自定义随记**: ${v.customContent}\n`;
-      if (v.images && v.images.length > 0) {
-        md += `\n**诊疗图片（舌苔/检查单）**:\n\n`;
-        v.images.forEach((img, i) => {
-          md += `![诊疗图片_${i + 1}](${img})\n\n`;
+      const imgs = getVisitSectionImages(v);
+      const examText = getVisitExamSummaryText(v) || '无';
+      const rxText = getVisitPrescriptionSummaryText(v) || '无';
+      md += `#### 就诊记录：${v.date} [${v.visitType}]\n\n`;
+      md += `##### 诊疗记录+图片导入\n\n${examText}\n\n`;
+      if (imgs.exam.length > 0) {
+        md += `**诊疗图片（舌苔照片/患者面象/病情/医院化验单/检查报告图片，共 ${imgs.exam.length} 张）**:\n\n`;
+        imgs.exam.forEach((img) => {
+          md += `![诊疗图片](${img})\n\n`;
+        });
+      }
+      md += `##### 处方用药与医嘱文字+图片导入\n\n${rxText}\n\n`;
+      if (imgs.prescription.length > 0) {
+        md += `**处方图片（手写处方笺/药方拍照图片，共 ${imgs.prescription.length} 张）**:\n\n`;
+        imgs.prescription.forEach((img) => {
+          md += `![处方图片](${img})\n\n`;
         });
       }
       md += `\n`;
@@ -279,52 +757,49 @@ export const exportToMd = (
     md += `---\n\n`;
   });
 
-  md += `\n<!--MUYUAN_JSON_START\n${JSON.stringify({ patients, visits })}\nMUYUAN_JSON_END-->\n`;
+  md += `\n<!--MUYUAN_JSON_START\n${JSON.stringify({ patients, visits: cleanVisits })}\nMUYUAN_JSON_END-->\n`;
 
   const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
   return triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案笔记含图_${getDateTimeStamp()}.md`);
 };
 
-// Build shared HTML body for HTML & Word DOC export
+const collectVisitImages = (v: VisitRecord): string[] => getVisitSectionImages(v).all;
+
+// Build shared HTML body for HTML export (aligned strictly with the 3 sections)
 const buildRichHtmlBody = (patients: Patient[], visits: VisitRecord[], isWordDoc: boolean) => {
+  const normalizedVisits = visits.map(normalizeVisitRecord);
+  const cleanVisits = normalizedVisits.map(toCleanExportVisit);
   let body = '';
   body += `<h1>沐源医话 - 中医电子医案病历档案</h1>`;
-  body += `<p class="summary">导出时间：${escapeHtml(new Date().toLocaleString())} ｜ 患者档案数：${patients.length} 位 ｜ 医案总数：${visits.length} 诊</p>`;
+  body += `<p class="summary">导出时间：${escapeHtml(new Date().toLocaleString())} ｜ 患者档案数：${patients.length} 位 ｜ 医案总数：${cleanVisits.length} 诊</p>`;
 
   patients.forEach((p) => {
-    body += `<h2>患者：${escapeHtml(p.name)}（${escapeHtml(p.gender)}，${p.age}岁） ｜ 电话：${escapeHtml(p.phone || '无')} ｜ 过敏史：${escapeHtml(p.allergies || '无')}</h2>`;
-    const pVisits = visits.filter((v) => v.patientId === p.id);
+    body += `<h2>患者档案：${escapeHtml(p.name)}（${escapeHtml(p.gender)}，${p.age}岁） ｜ 电话：${escapeHtml(p.phone || '无')} ｜ 过敏史：${escapeHtml(p.allergies || '无')} ｜ 住址：${escapeHtml(p.address || '无')} ｜ 建档：${escapeHtml(p.firstVisitDate)}</h2>`;
+    const pVisits = normalizedVisits.filter((v) => v.patientId === p.id);
     if (pVisits.length === 0) {
       body += `<p style="color:#6b7280;font-size:13px;">暂无看诊记录（建档日期：${escapeHtml(p.firstVisitDate)}）</p>`;
     }
     pVisits.forEach((v) => {
-      body += `<div class="card">`;
-      body += `<div class="meta"><strong>${escapeHtml(v.date)}</strong> [${escapeHtml(v.visitType)}]</div>`;
-      body += `<p><strong>主诉：</strong>${escapeHtml(v.wenZhenInquiry.chiefComplaint || '无')}</p>`;
-      body += `<p><strong>现病史：</strong>${escapeHtml(v.wenZhenInquiry.presentIllness || '无')}</p>`;
-      body += `<p><strong>望诊：</strong>面色 ${escapeHtml(v.wangZhen.complexion || '无')}，神态 ${escapeHtml(v.wangZhen.spirit || '无')}，舌质 ${escapeHtml(v.wangZhen.tongueBody || '无')}，苔 ${escapeHtml(v.wangZhen.tongueCoat || '无')}${v.wangZhen.customNote ? `（补充：${escapeHtml(v.wangZhen.customNote)}）` : ''}</p>`;
-      body += `<p><strong>闻诊：</strong>语音 ${escapeHtml(v.wenZhen.voice || '无')}，呼吸 ${escapeHtml(v.wenZhen.breath || '无')}${v.wenZhen.customNote ? `（补充：${escapeHtml(v.wenZhen.customNote)}）` : ''}</p>`;
-      if (v.wenZhenInquiry.customNote) {
-        body += `<p><strong>问诊补充：</strong>${escapeHtml(v.wenZhenInquiry.customNote)}</p>`;
-      }
-      body += `<p><strong>切诊：</strong>脉象 ${escapeHtml(v.qieZhen.pulse || '无')}，腹诊 ${escapeHtml(v.qieZhen.abdomen || '无')}${v.qieZhen.customNote ? `（补充：${escapeHtml(v.qieZhen.customNote)}）` : ''}</p>`;
-      body += `<p><strong>中医诊断：</strong>${escapeHtml(v.diagnosis)}（${escapeHtml(v.syndrome)}）</p>`;
-      body += `<p><strong>处方：</strong>${escapeHtml(v.formulaName)}（${v.dosesCount}剂）</p>`;
-      body += `<div style="margin:6px 0;"><strong>药味组成：</strong>`;
-      v.herbs.forEach((h) => {
-        body += `<span class="herb">${escapeHtml(h.name)} <strong>${escapeHtml(h.dosage)}</strong>${h.note ? `(${escapeHtml(h.note)})` : ''}</span> `;
-      });
-      body += `</div>`;
-      if (v.customContent) {
-        body += `<p><strong>医生自由补充随记：</strong>${escapeHtml(v.customContent)}</p>`;
-      }
-      body += `<p style="margin-top:8px;font-size:13px;color:#4b5563;"><strong>煎服法：</strong>${escapeHtml(v.usage)} ｜ <strong>医嘱：</strong>${escapeHtml(v.advice)}</p>`;
+      const imgs = getVisitSectionImages(v);
+      const examHtml = escapeHtml(getVisitExamSummaryText(v) || '无').replace(/\n/g, '<br/>');
+      const rxHtml = escapeHtml(getVisitPrescriptionSummaryText(v) || '无').replace(/\n/g, '<br/>');
+      const widthAttr = isWordDoc ? 'width="260"' : '';
 
-      if (v.images && v.images.length > 0) {
-        body += `<div style="margin-top:12px;"><strong>诊疗本地图片（舌苔照片 / 医院检查单，共 ${v.images.length} 张）：</strong><br/>`;
-        v.images.forEach((img, i) => {
-          const widthAttr = isWordDoc ? 'width="260"' : '';
-          body += `<img ${widthAttr} src="${img}" alt="诊疗图片${i + 1}" style="max-width:280px;max-height:280px;border-radius:8px;border:1px solid #d1d5db;margin:6px 8px 6px 0;object-fit:contain;" />`;
+      body += `<div class="card">`;
+      body += `<div class="meta"><strong>就诊时间：${escapeHtml(v.date)}</strong> ｜ 就诊类型：<strong>${escapeHtml(v.visitType)}</strong></div>`;
+      body += `<div style="margin-top:8px;"><strong>诊疗记录：</strong><div style="margin-top:4px;line-height:1.65;">${examHtml}</div></div>`;
+      if (imgs.exam.length > 0) {
+        body += `<div style="margin-top:10px;"><strong>诊疗图片（舌苔照片/患者面象/病情/医院化验单/检查报告图片，共 ${imgs.exam.length} 张）：</strong><br/>`;
+        imgs.exam.forEach((img) => {
+          body += `<img ${widthAttr} src="${img}" alt="诊疗图片" style="max-width:280px;max-height:280px;border-radius:8px;border:1px solid #d1d5db;margin:6px 8px 6px 0;object-fit:contain;" />`;
+        });
+        body += `</div>`;
+      }
+      body += `<div style="margin-top:12px;padding-top:10px;border-top:1px dashed #cbd5e1;"><strong>处方用药与医嘱：</strong><div style="margin-top:4px;line-height:1.65;">${rxHtml}</div></div>`;
+      if (imgs.prescription.length > 0) {
+        body += `<div style="margin-top:10px;"><strong>处方图片（手写处方笺/药方拍照图片，共 ${imgs.prescription.length} 张）：</strong><br/>`;
+        imgs.prescription.forEach((img) => {
+          body += `<img ${widthAttr} src="${img}" alt="处方图片" style="max-width:280px;max-height:280px;border-radius:8px;border:1px solid #d1d5db;margin:6px 8px 6px 0;object-fit:contain;" />`;
         });
         body += `</div>`;
       }
@@ -332,8 +807,8 @@ const buildRichHtmlBody = (patients: Patient[], visits: VisitRecord[], isWordDoc
     });
   });
 
-  // Embed lossless JSON payload inside hidden script/div so re-importing .html or .doc recovers everything + images
-  const safeJson = JSON.stringify({ patients, visits }).replace(/</g, '\\u003c');
+  // Embed clean lossless JSON payload inside hidden script so re-importing .html recovers all 3 sections + images
+  const safeJson = JSON.stringify({ patients, visits: cleanVisits }).replace(/</g, '\\u003c');
   body += `<script id="muyuan-ehr-payload" type="application/json">${safeJson}</script>`;
   return body;
 };
@@ -414,49 +889,10 @@ ${buildRichHtmlBody(patients, visits, false)}
   return triggerDownload(blob, `${getExportPrefix(filePrefix)}_网页病历含图_${getDateTimeStamp()}.html`);
 };
 
-// 5. DOC Export (Microsoft Word / WPS compatible .doc with embedded images)
-export const exportToDoc = (
-  patients: Patient[],
-  visits: VisitRecord[],
-  filePrefix?: string
-): ExportedFilePayload => {
-  const docHtml = `<html xmlns:o="urn:schemas-microsoft-com:office:office"
-xmlns:w="urn:schemas-microsoft-com:office:word"
-xmlns="http://www.w3.org/TR/REC-html40">
-<head>
-  <meta charset="utf-8" />
-  <title>沐源医话电子医案文档</title>
-  <!--[if gte mso 9]>
-  <xml>
-    <w:WordDocument>
-      <w:View>Print</w:View>
-      <w:Zoom>100</w:Zoom>
-      <w:DoNotOptimizeForBrowser/>
-    </w:WordDocument>
-  </xml>
-  <![endif]-->
-  <style>
-    body{font-family:"SimSun","Microsoft YaHei",sans-serif;color:#1e293b;line-height:1.6;}
-    h1{color:#065f46;border-bottom:2pt solid #065f46;padding-bottom:6pt;font-size:18pt;}
-    .summary{color:#475569;font-size:10.5pt;margin-bottom:14pt;}
-    h2{color:#047857;margin-top:16pt;font-size:13pt;background:#ecfdf5;padding:4pt 8pt;}
-    .card{border:1pt solid #cbd5e1;padding:10pt;margin-bottom:12pt;background:#ffffff;}
-    .meta{color:#065f46;font-size:10.5pt;margin-bottom:6pt;border-bottom:1pt solid #e2e8f0;padding-bottom:4pt;}
-    .herb{display:inline-block;background:#f0fdf4;border:1pt solid #86efac;padding:2pt 6pt;margin:2pt;font-size:10pt;}
-  </style>
-</head>
-<body>
-${buildRichHtmlBody(patients, visits, true)}
-</body>
-</html>`;
-
-  const blob = new Blob(['\ufeff', docHtml], { type: 'application/msword;charset=utf-8' });
-  return triggerDownload(blob, `${getExportPrefix(filePrefix)}_Word医案文档含图_${getDateTimeStamp()}.doc`);
-};
-
-// Helper: decode Base64 data URI to Uint8Array and normalize format + dimensions for DOCX ImageRun
+// Helper: decode Base64 data URI to Uint8Array and normalize format + dimensions for DOC / DOCX
 const base64ToUint8Array = (base64: string): Uint8Array => {
-  const binary = atob(base64);
+  const cleanB64 = base64.replace(/\s+/g, '');
+  const binary = atob(cleanB64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
@@ -464,10 +900,64 @@ const base64ToUint8Array = (base64: string): Uint8Array => {
   return bytes;
 };
 
+const utf8ToBase64 = (text: string): string => {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+};
+
+const base64ToUtf8 = (b64: string): string => {
+  const bytes = base64ToUint8Array(b64);
+  return new TextDecoder('utf-8').decode(bytes);
+};
+
+const HEX_LUT: string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
+
+const uint8ToRtfHex = (bytes: Uint8Array): string => {
+  const lines: string[] = [];
+  let line = '';
+  for (let i = 0; i < bytes.length; i++) {
+    line += HEX_LUT[bytes[i]];
+    if (line.length >= 128) {
+      lines.push(line);
+      line = '';
+    }
+  }
+  if (line) lines.push(line);
+  return lines.join('\r\n');
+};
+
+const detectBinaryImageType = (bytes: Uint8Array): 'jpg' | 'png' | 'gif' | 'bmp' | null => {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'jpg';
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return 'png';
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+    return 'gif';
+  }
+  if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    return 'bmp';
+  }
+  return null;
+};
+
 const prepareDocxImage = async (
-  dataUrl: string
+  srcUrl: string,
+  requireJpegOrPng = false
 ): Promise<{ type: 'png' | 'jpg' | 'gif' | 'bmp'; data: Uint8Array; width: number; height: number } | null> => {
-  if (!dataUrl.startsWith('data:image/')) return null;
+  if (!srcUrl || typeof srcUrl !== 'string') return null;
 
   const dimensions = await new Promise<{ width: number; height: number; img: HTMLImageElement | null }>((resolve) => {
     let settled = false;
@@ -476,14 +966,17 @@ const prepareDocxImage = async (
       settled = true;
       resolve(res);
     };
-    const timer = window.setTimeout(() => finish({ width: 320, height: 240, img: null }), 2500);
+    const timer = window.setTimeout(() => finish({ width: 360, height: 270, img: null }), 3000);
     const img = new Image();
+    if (!srcUrl.startsWith('data:') && !srcUrl.startsWith('blob:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       window.clearTimeout(timer);
       const natW = img.naturalWidth || 400;
       const natH = img.naturalHeight || 300;
-      const maxW = 420;
-      const maxH = 380;
+      const maxW = 440;
+      const maxH = 400;
       const ratio = Math.min(maxW / natW, maxH / natH, 1);
       finish({
         width: Math.max(60, Math.round(natW * ratio)),
@@ -493,39 +986,63 @@ const prepareDocxImage = async (
     };
     img.onerror = () => {
       window.clearTimeout(timer);
-      finish({ width: 320, height: 240, img: null });
+      finish({ width: 360, height: 270, img: null });
     };
-    img.src = dataUrl;
+    img.src = srcUrl;
   });
 
-  const mimeMatch = dataUrl.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
+  const mimeMatch = srcUrl.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,([\s\S]+)$/);
   if (mimeMatch) {
     const subType = mimeMatch[1].toLowerCase();
     const rawB64 = mimeMatch[2];
-    if (subType === 'png' || subType === 'jpeg' || subType === 'jpg' || subType === 'gif' || subType === 'bmp') {
-      return {
-        type: subType === 'jpeg' ? 'jpg' : subType,
-        data: base64ToUint8Array(rawB64),
-        width: dimensions.width,
-        height: dimensions.height,
-      };
+    try {
+      const bytes = base64ToUint8Array(rawB64);
+      const magicType = detectBinaryImageType(bytes);
+      const resolvedType =
+        magicType ||
+        (subType === 'png'
+          ? 'png'
+          : subType === 'jpeg' || subType === 'jpg'
+          ? 'jpg'
+          : subType === 'gif'
+          ? 'gif'
+          : subType === 'bmp'
+          ? 'bmp'
+          : null);
+
+      if (resolvedType && (!requireJpegOrPng || resolvedType === 'jpg' || resolvedType === 'png')) {
+        return {
+          type: resolvedType,
+          data: bytes,
+          width: dimensions.width,
+          height: dimensions.height,
+        };
+      }
+    } catch {
+      // fall through to canvas re-encode
     }
   }
 
-  // Convert WebP or other formats via offscreen canvas to PNG for universal Word compatibility
+  // Convert WebP / SVG / GIF / BMP / blob / asset URLs via offscreen canvas to JPEG or PNG for Word & WPS compatibility
   if (dimensions.img) {
     try {
       const canvas = document.createElement('canvas');
-      canvas.width = dimensions.img.naturalWidth || dimensions.width;
-      canvas.height = dimensions.img.naturalHeight || dimensions.height;
+      const natW = dimensions.img.naturalWidth || dimensions.width;
+      const natH = dimensions.img.naturalHeight || dimensions.height;
+      const maxDim = 1200;
+      const scale = Math.min(maxDim / natW, maxDim / natH, 1);
+      canvas.width = Math.max(1, Math.round(natW * scale));
+      canvas.height = Math.max(1, Math.round(natH * scale));
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        ctx.drawImage(dimensions.img, 0, 0);
-        const pngDataUrl = canvas.toDataURL('image/png');
-        const pngB64 = pngDataUrl.split(',')[1] || '';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(dimensions.img, 0, 0, canvas.width, canvas.height);
+        const pngDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        const jpgB64 = pngDataUrl.split(',')[1] || '';
         return {
-          type: 'png',
-          data: base64ToUint8Array(pngB64),
+          type: 'jpg',
+          data: base64ToUint8Array(jpgB64),
           width: dimensions.width,
           height: dimensions.height,
         };
@@ -538,14 +1055,159 @@ const prepareDocxImage = async (
   return null;
 };
 
-// 5b. Native DOCX Export (.docx OOXML with embedded binary images)
+const encodeRtfText = (str: string): string => {
+  const input = String(str || '');
+  let out = '';
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code === 92) {
+      out += '\\\\';
+    } else if (code === 123) {
+      out += '\\{';
+    } else if (code === 125) {
+      out += '\\}';
+    } else if (code === 13) {
+      if (input.charCodeAt(i + 1) === 10) i++;
+      out += '\\line ';
+    } else if (code === 10) {
+      out += '\\line ';
+    } else if (code === 9) {
+      out += '\\tab ';
+    } else if (code >= 32 && code <= 126) {
+      out += input[i];
+    } else {
+      const signed = code > 32767 ? code - 65536 : code;
+      out += `\\u${signed}?`;
+    }
+  }
+  return out;
+};
+
+// 5. DOC Export (Word / WPS / LibreOffice compatible RTF .doc aligned with the 3 sections + embedded images)
+export const exportToDoc = async (
+  patients: Patient[],
+  visits: VisitRecord[],
+  filePrefix?: string
+): Promise<ExportedFilePayload> => {
+  const normalizedVisits = visits.map(normalizeVisitRecord);
+  const totalImages = normalizedVisits.reduce((sum, v) => sum + collectVisitImages(v).length, 0);
+  const parts: string[] = [];
+
+  parts.push(
+    '{\\rtf1\\ansi\\ansicpg936\\uc1\\deff0' +
+      '{\\fonttbl{\\f0\\fnil\\fcharset134 Microsoft YaHei;}{\\f1\\fnil\\fcharset134 SimSun;}}' +
+      '{\\colortbl;\\red6\\green95\\blue70;\\red4\\green120\\blue87;\\red30\\green41\\blue59;\\red71\\green85\\blue105;\\red236\\green253\\blue245;\\red203\\green213\\blue225;}' +
+      '\\paperw11906\\paperh16838\\margl1440\\margr1440\\margt1440\\margb1440\\f0\\fs21\\cf3 '
+  );
+
+  parts.push(
+    `{\\pard\\sa140\\brdrb\\brdrs\\brdrw15\\brdrcf1\\b\\fs34\\cf1 ${encodeRtfText('沐源医话 - 中医电子医案病历档案')}\\par}\r\n`
+  );
+  parts.push(
+    `{\\pard\\sa200\\fs19\\cf4 ${encodeRtfText(
+      `导出时间：${new Date().toLocaleString()} ｜ 患者档案数：${patients.length} 位 ｜ 医案总数：${normalizedVisits.length} 诊 ｜ 随附诊疗图片：${totalImages} 张`
+    )}\\par}\r\n`
+  );
+
+  const pushLabeled = (label: string, val: string) => {
+    parts.push(
+      `{\\pard\\sa70\\sl280\\slmult1{\\b\\cf3 ${encodeRtfText(label + '：')}}{\\cf3 ${encodeRtfText(val || '无')}}\\par}\r\n`
+    );
+  };
+
+  for (const p of patients) {
+    parts.push(
+      `{\\pard\\sb220\\sa120\\cbpat5\\box\\brdrs\\brdrw10\\brdrcf6\\b\\fs23\\cf2 ${encodeRtfText(
+        `患者档案：${p.name}（${p.gender}，${p.age}岁） ｜ 电话：${p.phone || '无'} ｜ 过敏史：${p.allergies || '无'} ｜ 建档日期：${p.firstVisitDate}`
+      )}\\par}\r\n`
+    );
+
+    const pVisits = normalizedVisits.filter((v) => v.patientId === p.id);
+    if (pVisits.length === 0) {
+      parts.push(
+        `{\\pard\\sa120\\i\\fs20\\cf4 ${encodeRtfText(`暂无看诊记录（建档日期：${p.firstVisitDate}）`)}\\par}\r\n`
+      );
+      continue;
+    }
+
+    for (const v of pVisits) {
+      const imgs = getVisitSectionImages(v);
+      parts.push(
+        `{\\pard\\sb140\\sa90\\brdrb\\brdrs\\brdrw6\\brdrcf6\\b\\fs22\\cf1 ${encodeRtfText(
+          `就诊时间：${v.date} [${v.visitType}]`
+        )}\\par}\r\n`
+      );
+
+      pushLabeled('诊疗记录', getVisitExamSummaryText(v) || '无');
+
+      if (imgs.exam.length > 0) {
+        parts.push(
+          `{\\pard\\sb60\\sa60\\b\\fs21\\cf2 ${encodeRtfText(
+            `诊疗图片（舌苔照片/患者面象/病情/医院化验单/检查报告图片，共 ${imgs.exam.length} 张）：`
+          )}\\par}\r\n`
+        );
+        for (let idx = 0; idx < imgs.exam.length; idx++) {
+          const prepared = await prepareDocxImage(imgs.exam[idx], true);
+          if (prepared && (prepared.type === 'jpg' || prepared.type === 'png')) {
+            const blipTag = prepared.type === 'png' ? '\\pngblip' : '\\jpegblip';
+            const picW = Math.round(prepared.width * 26.4583);
+            const picH = Math.round(prepared.height * 26.4583);
+            const goalW = Math.min(prepared.width * 15, 7200);
+            const goalH = Math.max(300, Math.round((prepared.height / Math.max(1, prepared.width)) * goalW));
+            const hexBody = uint8ToRtfHex(prepared.data);
+            parts.push(
+              `{\\pard\\sa100{\\pict${blipTag}\\picw${picW}\\pich${picH}\\picwgoal${goalW}\\pichgoal${goalH}\r\n${hexBody}\r\n}\\par}\r\n`
+            );
+          }
+        }
+      }
+
+      pushLabeled('处方用药与医嘱', getVisitPrescriptionSummaryText(v) || '无');
+
+      if (imgs.prescription.length > 0) {
+        parts.push(
+          `{\\pard\\sb60\\sa60\\b\\fs21\\cf2 ${encodeRtfText(
+            `处方图片（手写处方笺/药方拍照图片，共 ${imgs.prescription.length} 张）：`
+          )}\\par}\r\n`
+        );
+        for (let idx = 0; idx < imgs.prescription.length; idx++) {
+          const prepared = await prepareDocxImage(imgs.prescription[idx], true);
+          if (prepared && (prepared.type === 'jpg' || prepared.type === 'png')) {
+            const blipTag = prepared.type === 'png' ? '\\pngblip' : '\\jpegblip';
+            const picW = Math.round(prepared.width * 26.4583);
+            const picH = Math.round(prepared.height * 26.4583);
+            const goalW = Math.min(prepared.width * 15, 7200);
+            const goalH = Math.max(300, Math.round((prepared.height / Math.max(1, prepared.width)) * goalW));
+            const hexBody = uint8ToRtfHex(prepared.data);
+            parts.push(
+              `{\\pard\\sa100{\\pict${blipTag}\\picw${picW}\\pich${picH}\\picwgoal${goalW}\\pichgoal${goalH}\r\n${hexBody}\r\n}\\par}\r\n`
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // Embed clean 3-div base64 JSON in an RTF ignorable destination so Word/WPS hides it while re-import recovers 100% data + sectionImages
+  const cleanVisits = normalizedVisits.map(toCleanExportVisit);
+  const payloadB64 = utf8ToBase64(JSON.stringify({ patients, visits: cleanVisits }));
+  parts.push(`{\\*\\muyuanjson MUYUAN_RTF_JSON_B64:${payloadB64}}`);
+  parts.push('}');
+
+  const rtfContent = parts.join('');
+  const blob = new Blob([rtfContent], { type: 'application/msword;charset=utf-8' });
+  return triggerDownload(blob, `${getExportPrefix(filePrefix)}_Word医案文档含图_${getDateTimeStamp()}.doc`);
+};
+
+// 5b. Native DOCX Export (.docx OOXML aligned with the 3 sections + embedded binary images per section)
 export const exportToDocx = async (
   patients: Patient[],
   visits: VisitRecord[],
   filePrefix?: string
 ): Promise<ExportedFilePayload> => {
+  const normalizedVisits = visits.map(normalizeVisitRecord);
   const children: Paragraph[] = [];
-  const totalImages = visits.reduce((sum, v) => sum + (v.images?.length || 0), 0);
+  const totalImages = normalizedVisits.reduce((sum, v) => sum + collectVisitImages(v).length, 0);
 
   children.push(
     new Paragraph({
@@ -570,7 +1232,7 @@ export const exportToDocx = async (
       spacing: { after: 220 },
       children: [
         new TextRun({
-          text: `导出时间：${new Date().toLocaleString()} ｜ 患者档案数：${patients.length} 位 ｜ 医案总数：${visits.length} 诊 ｜ 随附诊疗图片：${totalImages} 张`,
+          text: `导出时间：${new Date().toLocaleString()} ｜ 患者档案数：${patients.length} 位 ｜ 医案总数：${normalizedVisits.length} 诊 ｜ 随附诊疗图片：${totalImages} 张`,
           size: 20,
           color: '475569',
         }),
@@ -578,16 +1240,24 @@ export const exportToDocx = async (
     })
   );
 
-  const addLabeledLine = (label: string, value: string) => {
+  const addMultilineSection = (label: string, value: string) => {
+    const lines = (value || '无').split('\n');
     children.push(
       new Paragraph({
-        spacing: { after: 80 },
+        spacing: { before: 60, after: 40 },
         children: [
-          new TextRun({ text: `${label}：`, bold: true, size: 21, color: '1E293B' }),
-          new TextRun({ text: value || '无', size: 21, color: '334155' }),
+          new TextRun({ text: `${label}：`, bold: true, size: 22, color: '065F46' }),
         ],
       })
     );
+    lines.forEach((line) => {
+      children.push(
+        new Paragraph({
+          spacing: { after: 50 },
+          children: [new TextRun({ text: line || ' ', size: 21, color: '334155' })],
+        })
+      );
+    });
   };
 
   for (const p of patients) {
@@ -598,7 +1268,7 @@ export const exportToDocx = async (
         shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'ECFDF5' },
         children: [
           new TextRun({
-            text: `患者档案：${p.name}｜性别：${p.gender}｜年龄：${p.age}｜电话：${p.phone || '无'}｜过敏史：${p.allergies || '无'}｜标签：${p.tags.join(',') || '无'}｜建档日期：${p.firstVisitDate}｜患者ID：${p.id}`,
+            text: `患者档案：${p.name}｜性别：${p.gender}｜年龄：${p.age}｜电话：${p.phone || '无'}｜过敏史：${p.allergies || '无'}｜标签：${p.tags.join(',') || '无'}｜建档日期：${p.firstVisitDate}｜住址：${p.address || '无'}｜患者ID：${p.id}`,
             bold: true,
             size: 23,
             color: '047857',
@@ -607,7 +1277,7 @@ export const exportToDocx = async (
       })
     );
 
-    const pVisits = visits.filter((v) => v.patientId === p.id);
+    const pVisits = normalizedVisits.filter((v) => v.patientId === p.id);
     if (pVisits.length === 0) {
       children.push(
         new Paragraph({
@@ -619,6 +1289,7 @@ export const exportToDocx = async (
     }
 
     for (const v of pVisits) {
+      const imgs = getVisitSectionImages(v);
       children.push(
         new Paragraph({
           spacing: { before: 160, after: 100 },
@@ -636,45 +1307,15 @@ export const exportToDocx = async (
         })
       );
 
-      addLabeledLine('主诉', v.wenZhenInquiry.chiefComplaint);
-      addLabeledLine('现病史', v.wenZhenInquiry.presentIllness);
-      addLabeledLine(
-        '望诊',
-        `面色 ${v.wangZhen.complexion || '无'}，神态 ${v.wangZhen.spirit || '无'}，舌质 ${v.wangZhen.tongueBody || '无'}，苔 ${v.wangZhen.tongueCoat || '无'}${v.wangZhen.customNote ? `｜望诊补充：${v.wangZhen.customNote}` : ''}`
-      );
-      addLabeledLine(
-        '闻诊',
-        `语音 ${v.wenZhen.voice || '无'}，呼吸 ${v.wenZhen.breath || '无'}${v.wenZhen.customNote ? `｜闻诊补充：${v.wenZhen.customNote}` : ''}`
-      );
-      if (v.wenZhenInquiry.customNote) {
-        addLabeledLine('问诊补充', v.wenZhenInquiry.customNote);
-      }
-      addLabeledLine(
-        '切诊',
-        `脉象 ${v.qieZhen.pulse || '无'}，腹诊 ${v.qieZhen.abdomen || '无'}${v.qieZhen.customNote ? `｜切诊补充：${v.qieZhen.customNote}` : ''}`
-      );
-      addLabeledLine('中医诊断', `${v.diagnosis}${v.syndrome ? `（${v.syndrome}）` : ''}`);
-      if (v.pathogenesis) {
-        addLabeledLine('病机分析', v.pathogenesis);
-      }
-      addLabeledLine('处方名称', `${v.formulaName}（${v.dosesCount}剂）`);
-      addLabeledLine(
-        '药味组成',
-        v.herbs.map((h) => `${h.name} ${h.dosage}${h.note ? `(${h.note})` : ''}`).join('；')
-      );
-      addLabeledLine('煎服法', v.usage);
-      addLabeledLine('医嘱', v.advice);
-      if (v.customContent) {
-        addLabeledLine('医生自由补充随记', v.customContent);
-      }
+      addMultilineSection('诊疗记录', getVisitExamSummaryText(v));
 
-      if (v.images && v.images.length > 0) {
+      if (imgs.exam.length > 0) {
         children.push(
           new Paragraph({
-            spacing: { before: 100, after: 80 },
+            spacing: { before: 80, after: 60 },
             children: [
               new TextRun({
-                text: `诊疗本地图片（舌苔照片 / 医院检查单，共 ${v.images.length} 张）：`,
+                text: `诊疗图片（舌苔照片/患者面象/病情/医院化验单/检查报告图片，共 ${imgs.exam.length} 张）：`,
                 bold: true,
                 size: 21,
                 color: '047857',
@@ -682,13 +1323,50 @@ export const exportToDocx = async (
             ],
           })
         );
-
-        for (let idx = 0; idx < v.images.length; idx++) {
-          const prepared = await prepareDocxImage(v.images[idx]);
+        for (let idx = 0; idx < imgs.exam.length; idx++) {
+          const prepared = await prepareDocxImage(imgs.exam[idx]);
           if (prepared) {
             children.push(
               new Paragraph({
-                spacing: { after: 120 },
+                spacing: { after: 100 },
+                children: [
+                  new ImageRun({
+                    type: prepared.type,
+                    data: prepared.data,
+                    transformation: {
+                      width: prepared.width,
+                      height: prepared.height,
+                    },
+                  }),
+                ],
+              })
+            );
+          }
+        }
+      }
+
+      addMultilineSection('处方用药与医嘱', getVisitPrescriptionSummaryText(v));
+
+      if (imgs.prescription.length > 0) {
+        children.push(
+          new Paragraph({
+            spacing: { before: 80, after: 60 },
+            children: [
+              new TextRun({
+                text: `处方图片（手写处方笺/药方拍照图片，共 ${imgs.prescription.length} 张）：`,
+                bold: true,
+                size: 21,
+                color: '047857',
+              }),
+            ],
+          })
+        );
+        for (let idx = 0; idx < imgs.prescription.length; idx++) {
+          const prepared = await prepareDocxImage(imgs.prescription[idx]);
+          if (prepared) {
+            children.push(
+              new Paragraph({
+                spacing: { after: 100 },
                 children: [
                   new ImageRun({
                     type: prepared.type,
@@ -710,7 +1388,7 @@ export const exportToDocx = async (
   const doc = new Document({
     creator: '沐源医话',
     title: '沐源医话 - 中医电子医案病历档案',
-    description: '由沐源医话中医电子医案系统导出（含文字记录与本地诊疗图片）',
+    description: '由沐源医话中医电子医案系统导出（含3大看诊板块文字记录与分区诊疗图片）',
     sections: [{ children }],
   });
 
@@ -718,7 +1396,7 @@ export const exportToDocx = async (
   return triggerDownload(blob, `${getExportPrefix(filePrefix)}_Word医案文档含图_${getDateTimeStamp()}.docx`);
 };
 
-// 6. CSV Export (with embedded image data column)
+// 6. CSV Export (aligned with the 3 sections + partitioned image columns)
 const escapeCsvCell = (val: string | number | undefined) => {
   const str = String(val ?? '');
   return `"${str.replace(/"/g, '""')}"`;
@@ -729,21 +1407,19 @@ export const exportToCsv = (
   visits: VisitRecord[],
   filePrefix?: string
 ): ExportedFilePayload => {
+  const normalizedVisits = visits.map(normalizeVisitRecord);
   const headers = [
-    '患者ID', '患者姓名', '性别', '年龄', '电话', '标签',
-    '医案ID', '就诊日期', '就诊类型', '主诉', '现病史',
-    '望诊', '闻诊', '切诊脉象', '中医诊断', '证候', '病机',
-    '方剂名称', '剂数', '药味明细', '煎服法', '医嘱', '自定义随记',
-    '图片数量', '图片Base64数据(|||分隔)'
+    '患者ID', '患者姓名', '性别', '年龄', '电话', '标签', '过敏史', '住址', '建档日期',
+    '医案ID', '就诊日期', '就诊类型',
+    '诊疗记录', '处方用药与医嘱',
+    '诊疗图片数量', '诊疗图片Base64(|||分隔)',
+    '处方图片数量', '处方图片Base64(|||分隔)'
   ];
   let csv = '\uFEFF' + headers.map(escapeCsvCell).join(',') + '\n';
 
-  visits.forEach((v) => {
+  normalizedVisits.forEach((v) => {
     const p = patients.find((pt) => pt.id === v.patientId);
-    const herbsStr = v.herbs.map((h) => `${h.name}${h.dosage}${h.note ? `(${h.note})` : ''}`).join('; ');
-    const wangStr = `面色:${v.wangZhen.complexion};神态:${v.wangZhen.spirit};舌质:${v.wangZhen.tongueBody};舌苔:${v.wangZhen.tongueCoat}${v.wangZhen.customNote ? `;补充:${v.wangZhen.customNote}` : ''}`;
-    const wenStr = `语音:${v.wenZhen.voice};呼吸:${v.wenZhen.breath}${v.wenZhen.customNote ? `;补充:${v.wenZhen.customNote}` : ''}`;
-    const imgs = v.images || [];
+    const imgs = getVisitSectionImages(v);
     const row = [
       p?.id || v.patientId,
       p?.name || v.patientName,
@@ -751,25 +1427,18 @@ export const exportToCsv = (
       p?.age || 40,
       p?.phone || '',
       p?.tags.join('|') || '',
+      p?.allergies || '',
+      p?.address || '',
+      p?.firstVisitDate || '',
       v.id,
       v.date,
       v.visitType,
-      v.wenZhenInquiry.chiefComplaint,
-      v.wenZhenInquiry.presentIllness,
-      wangStr,
-      wenStr,
-      v.qieZhen.pulse,
-      v.diagnosis,
-      v.syndrome,
-      v.pathogenesis,
-      v.formulaName,
-      v.dosesCount,
-      herbsStr,
-      v.usage,
-      v.advice,
-      v.customContent || '',
-      imgs.length,
-      imgs.join('|||')
+      getVisitExamSummaryText(v),
+      getVisitPrescriptionSummaryText(v),
+      imgs.exam.length,
+      imgs.exam.join('|||'),
+      imgs.prescription.length,
+      imgs.prescription.join('|||'),
     ];
     csv += row.map(escapeCsvCell).join(',') + '\n';
   });
@@ -778,17 +1447,19 @@ export const exportToCsv = (
   return triggerDownload(blob, `${getExportPrefix(filePrefix)}_医案表格含图_${getDateTimeStamp()}.csv`);
 };
 
-// 7. XLSX Export (Multi-sheet Excel workbook with chunked Base64 images to avoid Excel 32,767-char cell limit!)
+// 7. XLSX Export (Multi-sheet Excel workbook aligned with 3 sections + chunked Base64 images with section labels)
 export const exportToXlsx = (
   patients: Patient[],
   visits: VisitRecord[],
   filePrefix?: string
 ): ExportedFilePayload => {
+  const normalizedVisits = visits.map(normalizeVisitRecord);
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: 医案明细
-  const visitRows = visits.map((v) => {
+  const visitRows = normalizedVisits.map((v) => {
     const p = patients.find((pt) => pt.id === v.patientId);
+    const imgs = getVisitSectionImages(v);
     return {
       '医案ID': v.id,
       '患者ID': v.patientId,
@@ -798,34 +1469,11 @@ export const exportToXlsx = (
       '电话': p?.phone || '',
       '就诊日期': v.date,
       '就诊类型': v.visitType,
-      '主诉': v.wenZhenInquiry.chiefComplaint,
-      '现病史': v.wenZhenInquiry.presentIllness,
-      '望诊_面色': v.wangZhen.complexion,
-      '望诊_神态': v.wangZhen.spirit,
-      '望诊_舌质': v.wangZhen.tongueBody,
-      '望诊_舌苔': v.wangZhen.tongueCoat,
-      '望诊_自定义补充': v.wangZhen.customNote || '',
-      '闻诊_语音': v.wenZhen.voice,
-      '闻诊_呼吸': v.wenZhen.breath,
-      '闻诊_自定义补充': v.wenZhen.customNote || '',
-      '问诊_寒热': v.wenZhenInquiry.coldHeat,
-      '问诊_汗出': v.wenZhenInquiry.sweat,
-      '问诊_饮食': v.wenZhenInquiry.dietDigest,
-      '问诊_睡眠': v.wenZhenInquiry.sleep,
-      '问诊_自定义补充': v.wenZhenInquiry.customNote || '',
-      '切诊_脉象': v.qieZhen.pulse,
-      '切诊_腹诊': v.qieZhen.abdomen || '',
-      '切诊_自定义补充': v.qieZhen.customNote || '',
-      '中医诊断': v.diagnosis,
-      '中医证候': v.syndrome,
-      '病机分析': v.pathogenesis,
-      '方剂名称': v.formulaName,
-      '剂数': v.dosesCount,
-      '药味组成': v.herbs.map((h) => `${h.name}:${h.dosage}${h.note ? `(${h.note})` : ''}`).join(' | '),
-      '煎服法': v.usage,
-      '医嘱': v.advice,
-      '医生自由随记': v.customContent || '',
-      '附带图片数量': (v.images || []).length,
+      '诊疗记录': getVisitExamSummaryText(v),
+      '处方用药与医嘱': getVisitPrescriptionSummaryText(v),
+      '诊疗记录图片数量': imgs.exam.length,
+      '处方图片数量': imgs.prescription.length,
+      '附带图片总数': imgs.all.length,
     };
   });
   const wsVisits = XLSX.utils.json_to_sheet(
@@ -851,27 +1499,33 @@ export const exportToXlsx = (
   const wsPatients = XLSX.utils.json_to_sheet(patientRows);
   XLSX.utils.book_append_sheet(wb, wsPatients, '患者档案');
 
-  // Sheet 3: 诊疗图片数据 (Chunk Base64 into 30,000 char segments so Excel never truncates!)
+  // Sheet 3: 诊疗图片数据 (Chunk Base64 into 30,000 char segments + preserve 所属板块!)
   const imageRows: Record<string, string | number>[] = [];
   const CHUNK_SIZE = 30000;
-  visits.forEach((v) => {
-    (v.images || []).forEach((img, idx) => {
+  normalizedVisits.forEach((v) => {
+    const imgs = getVisitSectionImages(v);
+    const taggedList: { section: '诊疗记录' | '处方用药'; data: string }[] = [
+      ...imgs.exam.map((data) => ({ section: '诊疗记录' as const, data })),
+      ...imgs.prescription.map((data) => ({ section: '处方用药' as const, data })),
+    ];
+    taggedList.forEach((item, idx) => {
       const row: Record<string, string | number> = {
         '医案ID': v.id,
         '患者姓名': v.patientName,
         '就诊日期': v.date,
+        '所属板块': item.section,
         '图片序号': idx + 1,
       };
-      const totalChunks = Math.ceil(img.length / CHUNK_SIZE);
+      const totalChunks = Math.ceil(item.data.length / CHUNK_SIZE);
       row['分片总数'] = totalChunks;
       for (let c = 0; c < totalChunks; c++) {
-        row[`数据分片_${c + 1}`] = img.slice(c * CHUNK_SIZE, (c + 1) * CHUNK_SIZE);
+        row[`数据分片_${c + 1}`] = item.data.slice(c * CHUNK_SIZE, (c + 1) * CHUNK_SIZE);
       }
       imageRows.push(row);
     });
   });
   if (imageRows.length === 0) {
-    imageRows.push({ '医案ID': '', '患者姓名': '', '就诊日期': '', '图片序号': 0, '分片总数': 0, '数据分片_1': '' });
+    imageRows.push({ '医案ID': '', '患者姓名': '', '就诊日期': '', '所属板块': '', '图片序号': 0, '分片总数': 0, '数据分片_1': '' });
   }
   const wsImages = XLSX.utils.json_to_sheet(imageRows);
   XLSX.utils.book_append_sheet(wb, wsImages, '诊疗图片数据');
@@ -947,7 +1601,7 @@ const parseCsvRows = (csvText: string): string[][] => {
 };
 
 const countImages = (visits: VisitRecord[]) =>
-  visits.reduce((acc, v) => acc + (v.images?.length || 0), 0);
+  visits.reduce((acc, v) => acc + getVisitSectionImages(v).all.length, 0);
 
 // Build a single imported patient + visit when importing free-form external text/doc/html/md
 const buildSingleNoteResult = (
@@ -972,31 +1626,40 @@ const buildSingleNoteResult = (
     allergies: '无',
   };
 
-  const visit: VisitRecord = {
+  const visit: VisitRecord = normalizeVisitRecord({
     id: 'v-' + Date.now(),
     patientId: pid,
     patientName: patient.name,
     date: `${today} ${new Date().toTimeString().slice(0, 5)}`,
     visitType: '初诊',
-    wangZhen: { complexion: '详见导入内容', spirit: '', tongueBody: '', tongueCoat: '' },
+    wangZhen: { complexion: '', spirit: '', tongueBody: '', tongueCoat: '' },
     wenZhen: { voice: '', breath: '' },
     wenZhenInquiry: {
-      chiefComplaint: content.slice(0, 120) + (content.length > 120 ? '...' : ''),
+      chiefComplaint: '',
       presentIllness: content,
-      coldHeat: '', sweat: '', headBody: '', dietDigest: '', sleep: '', stoolsUrine: '',
+      coldHeat: '',
+      sweat: '',
+      headBody: '',
+      dietDigest: '',
+      sleep: '',
+      stoolsUrine: '',
     },
     qieZhen: { pulse: '' },
-    diagnosis: `导入医案 (${sourceFormat})`,
-    syndrome: '待辨证',
+    diagnosis: '',
+    syndrome: '',
     pathogenesis: '',
-    formulaName: '详见原文档',
+    formulaName: '',
     herbs: [],
-    dosesCount: 7,
-    usage: '水煎服',
-    advice: '已完整导入原文档文字与附图。',
+    dosesCount: 0,
+    usage: '',
+    advice: '',
     images,
-    customContent: content,
-  };
+    sectionImages: {
+      exam: images,
+      prescription: [],
+    },
+    customContent: '',
+  });
 
   return {
     mode: 'single_note',
@@ -1017,11 +1680,12 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
     try {
       const parsed = JSON.parse(text);
       if (Array.isArray(parsed.patients) && Array.isArray(parsed.visits)) {
+        const normalizedVisits = (parsed.visits as VisitRecord[]).map(normalizeVisitRecord);
         return {
           mode: 'structured',
           patients: parsed.patients,
-          visits: parsed.visits,
-          imageCount: countImages(parsed.visits),
+          visits: normalizedVisits,
+          imageCount: countImages(normalizedVisits),
           sourceFormat: 'JSON',
         };
       }
@@ -1030,17 +1694,83 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
     }
   }
 
-  // 2. Check embedded lossless payload in TXT / MD / HTML / DOC
+  // 2. Check embedded lossless payload in RTF DOC / TXT / MD / HTML / DOC
+  const rtfPayloadMatch = text.match(/\{\\\*\\muyuanjson\s+MUYUAN_RTF_JSON_B64:([A-Za-z0-9+/=]+)\}/);
+  if (rtfPayloadMatch?.[1]) {
+    try {
+      const decodedJson = base64ToUtf8(rtfPayloadMatch[1]);
+      const parsed = JSON.parse(decodedJson);
+      if (Array.isArray(parsed.patients) && Array.isArray(parsed.visits)) {
+        const normalizedVisits = (parsed.visits as VisitRecord[]).map(normalizeVisitRecord);
+        return {
+          mode: 'structured',
+          patients: parsed.patients,
+          visits: normalizedVisits,
+          imageCount: countImages(normalizedVisits),
+          sourceFormat: 'DOC',
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  // 2b. Check external RTF .doc files with embedded hex pict images
+  if (text.startsWith('{\\rtf')) {
+    const rtfImages: string[] = [];
+    const pictRegex = /\{\\pict\\(pngblip|jpegblip)[^}]*\r?\n([0-9a-fA-F\r\n\s]+)\}/g;
+    let m: RegExpExecArray | null;
+    while ((m = pictRegex.exec(text)) !== null) {
+      const mime = m[1] === 'pngblip' ? 'image/png' : 'image/jpeg';
+      const hex = m[2].replace(/\s+/g, '');
+      if (hex.length >= 4) {
+        const bytes = new Uint8Array(Math.floor(hex.length / 2));
+        for (let i = 0; i < bytes.length; i++) {
+          bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16) || 0;
+        }
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+        rtfImages.push(`data:${mime};base64,${btoa(binary)}`);
+      }
+    }
+    const strippedRtf = text
+      .replace(/\{\\\*\\[^{}]*\}/g, ' ')
+      .replace(/\{\\pict[\s\S]*?\}/g, ' ')
+      .replace(/\{\\fonttbl[\s\S]*?\}\}/g, ' ')
+      .replace(/\{\\colortbl[\s\S]*?\}/g, ' ')
+      .replace(/\\u(-?\d+)\??/g, (_, n) => {
+        const num = parseInt(n, 10);
+        return String.fromCharCode(num < 0 ? num + 65536 : num);
+      })
+      .replace(/\\line\s?/g, '\n')
+      .replace(/\\par\b\s?/g, '\n')
+      .replace(/\\[a-zA-Z]+-?\d*\s?/g, '')
+      .replace(/[{}]/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    return buildSingleNoteResult(
+      fileName ? fileName.replace(/\.[^.]+$/, '') : '',
+      strippedRtf || '从 Word (.doc) 导入的医案',
+      rtfImages,
+      'DOC'
+    );
+  }
+
   const commentPayloadMatch = text.match(/<!--MUYUAN_JSON_START\s*([\s\S]*?)\s*MUYUAN_JSON_END-->/);
   if (commentPayloadMatch?.[1]) {
     try {
       const parsed = JSON.parse(commentPayloadMatch[1]);
       if (Array.isArray(parsed.patients) && Array.isArray(parsed.visits)) {
+        const normalizedVisits = (parsed.visits as VisitRecord[]).map(normalizeVisitRecord);
         return {
           mode: 'structured',
           patients: parsed.patients,
-          visits: parsed.visits,
-          imageCount: countImages(parsed.visits),
+          visits: normalizedVisits,
+          imageCount: countImages(normalizedVisits),
           sourceFormat: ext ? ext.toUpperCase() : 'TXT/MD',
         };
       }
@@ -1055,11 +1785,12 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
       const decoded = htmlPayloadMatch[1].replace(/\\u003c/g, '<');
       const parsed = JSON.parse(decoded);
       if (Array.isArray(parsed.patients) && Array.isArray(parsed.visits)) {
+        const normalizedVisits = (parsed.visits as VisitRecord[]).map(normalizeVisitRecord);
         return {
           mode: 'structured',
           patients: parsed.patients,
-          visits: parsed.visits,
-          imageCount: countImages(parsed.visits),
+          visits: normalizedVisits,
+          imageCount: countImages(normalizedVisits),
           sourceFormat: ext === 'doc' ? 'DOC' : 'HTML',
         };
       }
@@ -1068,18 +1799,33 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
     }
   }
 
-  // 3. Check CSV format
+  // 3. Check CSV format (supports both new 3-section CSV & legacy CSV columns)
   if (ext === 'csv' || (text.includes('患者姓名') && text.includes('就诊日期') && text.includes(','))) {
     const rows = parseCsvRows(text);
     if (rows.length >= 2) {
       const header = rows[0];
       const colIdx = (name: string) => header.findIndex((h) => h.includes(name));
+      const idxPid = colIdx('患者ID');
       const idxName = colIdx('姓名');
       const idxGender = colIdx('性别');
       const idxAge = colIdx('年龄');
       const idxPhone = colIdx('电话');
+      const idxTags = colIdx('标签');
+      const idxAllergy = colIdx('过敏史');
+      const idxAddress = colIdx('住址');
+      const idxFirstVisit = colIdx('建档日期');
+
+      const idxVid = colIdx('医案ID');
       const idxDate = colIdx('就诊日期');
       const idxType = colIdx('就诊类型');
+
+      // New 3-section columns
+      const idxExam = colIdx('诊疗记录');
+      const idxRx = colIdx('处方用药与医嘱');
+      const idxExamImgs = colIdx('诊疗图片Base64');
+      const idxRxImgs = colIdx('处方图片Base64');
+
+      // Legacy fallback columns
       const idxChief = colIdx('主诉');
       const idxDiag = colIdx('诊断');
       const idxSyn = colIdx('证候');
@@ -1096,23 +1842,45 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
         for (let r = 1; r < rows.length; r++) {
           const cols = rows[r];
           const pName = (cols[idxName] || '').trim() || `CSV患者_${r}`;
-          let patient = patientMap.get(pName);
+          const pId = (idxPid !== -1 && cols[idxPid]?.trim()) || '';
+          const mapKey = pId || pName;
+          let patient = patientMap.get(mapKey);
           if (!patient) {
+            const tagsRaw = idxTags !== -1 ? (cols[idxTags] || '').trim() : '';
             patient = {
-              id: `p-csv-${Date.now()}-${r}`,
+              id: pId || `p-csv-${Date.now()}-${r}`,
               name: pName,
               gender: cols[idxGender] === '女' ? '女' : '男',
               age: parseInt(cols[idxAge] || '40', 10) || 40,
-              phone: cols[idxPhone] || '',
+              phone: idxPhone !== -1 ? (cols[idxPhone] || '') : '',
               pinyin: pName.toLowerCase(),
-              firstVisitDate: today,
-              tags: ['CSV导入'],
+              firstVisitDate: (idxFirstVisit !== -1 && cols[idxFirstVisit]?.trim()) || today,
+              tags: tagsRaw ? tagsRaw.split(/[|｜,，]/).map((t) => t.trim()).filter(Boolean) : ['CSV导入'],
+              allergies: idxAllergy !== -1 ? (cols[idxAllergy] || '') : undefined,
+              address: idxAddress !== -1 ? (cols[idxAddress] || '') : undefined,
             };
-            patientMap.set(pName, patient);
+            patientMap.set(mapKey, patient);
           }
 
-          const rawImgCell = idxImgs !== -1 ? (cols[idxImgs] || '') : cols.join(' ');
-          const { images } = extractBase64Images(rawImgCell);
+          let examImgs: string[] = [];
+          let rxImgs: string[] = [];
+          if (idxExamImgs !== -1 || idxRxImgs !== -1) {
+            if (idxExamImgs !== -1 && cols[idxExamImgs]) {
+              examImgs = extractBase64Images(cols[idxExamImgs]).images;
+            }
+            if (idxRxImgs !== -1 && cols[idxRxImgs]) {
+              rxImgs = extractBase64Images(cols[idxRxImgs]).images;
+            }
+          } else {
+            const rawImgCell = idxImgs !== -1 ? (cols[idxImgs] || '') : cols.join(' ');
+            examImgs = extractBase64Images(rawImgCell).images;
+          }
+          const allImgs = Array.from(new Set([...examImgs, ...rxImgs]));
+
+          const examContentRaw = idxExam !== -1 ? (cols[idxExam] || '').trim() : '';
+          const examContent = examContentRaw === '无' ? '' : examContentRaw;
+          const rxContentRaw = idxRx !== -1 ? (cols[idxRx] || '').trim() : '';
+          const rxContent = rxContentRaw === '无' ? '' : rxContentRaw;
 
           const herbsRaw = idxHerbs !== -1 ? (cols[idxHerbs] || '') : '';
           const herbs = herbsRaw
@@ -1124,30 +1892,42 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
               return { name: m?.[1] || item, dosage: m?.[2] || '10g' };
             });
 
-          parsedVisits.push({
-            id: `v-csv-${Date.now()}-${r}`,
-            patientId: patient.id,
-            patientName: patient.name,
-            date: (idxDate !== -1 && cols[idxDate]) ? cols[idxDate] : `${today} 12:00`,
-            visitType: (idxType !== -1 && cols[idxType] === '复诊') ? '复诊' : '初诊',
-            wangZhen: { complexion: '', spirit: '', tongueBody: '', tongueCoat: '' },
-            wenZhen: { voice: '', breath: '' },
-            wenZhenInquiry: {
-              chiefComplaint: idxChief !== -1 ? (cols[idxChief] || '') : '',
-              presentIllness: '',
-              coldHeat: '', sweat: '', headBody: '', dietDigest: '', sleep: '', stoolsUrine: '',
-            },
-            qieZhen: { pulse: '' },
-            diagnosis: idxDiag !== -1 ? (cols[idxDiag] || '未填') : '未填',
-            syndrome: idxSyn !== -1 ? (cols[idxSyn] || '') : '',
-            pathogenesis: '',
-            formulaName: idxFormula !== -1 ? (cols[idxFormula] || '自拟方') : '自拟方',
-            herbs,
-            dosesCount: idxDoses !== -1 ? (parseInt(cols[idxDoses] || '7', 10) || 7) : 7,
-            usage: '水煎服',
-            advice: '',
-            images,
-          });
+          parsedVisits.push(
+            normalizeVisitRecord({
+              id: (idxVid !== -1 && cols[idxVid]?.trim()) || `v-csv-${Date.now()}-${r}`,
+              patientId: patient.id,
+              patientName: patient.name,
+              date: (idxDate !== -1 && cols[idxDate]) ? cols[idxDate] : `${today} 12:00`,
+              visitType: (idxType !== -1 && cols[idxType] === '复诊') ? '复诊' : '初诊',
+              wangZhen: { complexion: '', spirit: '', tongueBody: '', tongueCoat: '' },
+              wenZhen: { voice: '', breath: '' },
+              wenZhenInquiry: {
+                chiefComplaint: examContent ? '' : (idxChief !== -1 ? (cols[idxChief] || '') : ''),
+                presentIllness: examContent,
+                coldHeat: '',
+                sweat: '',
+                headBody: '',
+                dietDigest: '',
+                sleep: '',
+                stoolsUrine: '',
+              },
+              qieZhen: { pulse: '' },
+              diagnosis: idxDiag !== -1 ? (cols[idxDiag] || '') : '',
+              syndrome: idxSyn !== -1 ? (cols[idxSyn] || '') : '',
+              pathogenesis: '',
+              formulaName: rxContent ? '' : (idxFormula !== -1 ? (cols[idxFormula] || '') : ''),
+              herbs,
+              dosesCount: idxDoses !== -1 ? (parseInt(cols[idxDoses] || '0', 10) || 0) : 0,
+              usage: '',
+              advice: '',
+              customContent: rxContent,
+              images: allImgs,
+              sectionImages: {
+                exam: examImgs,
+                prescription: rxImgs,
+              },
+            })
+          );
         }
 
         const parsedPatients = Array.from(patientMap.values());
@@ -1177,7 +1957,7 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
     const allImgs = Array.from(new Set([...imgs, ...fallbackExtract.images]));
     return buildSingleNoteResult(
       fileName ? fileName.replace(/\.[^.]+$/, '') : '',
-      plainText || fallbackExtract.cleanText,
+      cleanLegacyExamText(plainText || fallbackExtract.cleanText),
       allImgs,
       ext === 'doc' ? 'DOC' : 'HTML'
     );
@@ -1187,13 +1967,13 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
   const { cleanText, images } = extractBase64Images(text);
   return buildSingleNoteResult(
     fileName ? fileName.replace(/\.[^.]+$/, '') : '',
-    cleanText,
+    cleanLegacyExamText(cleanText),
     images,
     ext ? ext.toUpperCase() : 'TXT/MD'
   );
 };
 
-// Parse binary files (.xlsx, .xls, .docx) including embedded images
+// Parse binary files (.xlsx, .xls, .docx) including partitioned 3-section data & embedded images
 export const parseBinaryFileImport = async (file: File): Promise<ParsedImportResult> => {
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
 
@@ -1202,8 +1982,8 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
     const buffer = await file.arrayBuffer();
     const wb = XLSX.read(buffer, { type: 'array' });
 
-    // Reassemble chunked images from 诊疗图片数据 sheet if present
-    const visitImagesMap = new Map<string, string[]>();
+    // Reassemble chunked images from 诊疗图片数据 sheet (preserving 所属板块)
+    const visitImagesMap = new Map<string, { exam: string[]; prescription: string[] }>();
     const imgSheet = wb.Sheets['诊疗图片数据'];
     if (imgSheet) {
       const imgRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(imgSheet);
@@ -1216,9 +1996,14 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
           fullBase64 += String(row[`数据分片_${c}`] || '');
         }
         if (fullBase64.startsWith('data:image/')) {
-          const list = visitImagesMap.get(visitId) || [];
-          list.push(fullBase64);
-          visitImagesMap.set(visitId, list);
+          const entry = visitImagesMap.get(visitId) || { exam: [], prescription: [] };
+          const sec = String(row['所属板块'] || '').trim();
+          if (sec.includes('处方')) {
+            entry.prescription.push(fullBase64);
+          } else {
+            entry.exam.push(fullBase64);
+          }
+          visitImagesMap.set(visitId, entry);
         }
       });
     }
@@ -1256,7 +2041,9 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
 
     vRows.forEach((row, idx) => {
       const pName = String(row['患者姓名'] || row['姓名'] || '').trim();
-      if (!pName && !row['主诉'] && !row['中医诊断']) return;
+      const examTextRaw = String(row['诊疗记录'] || '').trim();
+      const rxTextRaw = String(row['处方用药与医嘱'] || '').trim();
+      if (!pName && !row['主诉'] && !row['中医诊断'] && !examTextRaw && !rxTextRaw) return;
 
       const pId = String(row['患者ID'] || `p-xlsx-auto-${Date.now()}-${idx}`);
       if (!patientMapById.has(pId)) {
@@ -1287,53 +2074,60 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
           return { name: m?.[1] || item, dosage: m?.[2] || '10g' };
         });
 
-      const attachedImages = visitImagesMap.get(vId) || [];
+      const secImgs = visitImagesMap.get(vId) || { exam: [], prescription: [] };
+      const allImgs = Array.from(new Set([...secImgs.exam, ...secImgs.prescription]));
 
-      parsedVisits.push({
-        id: vId,
-        patientId: pId,
-        patientName: patientMapById.get(pId)!.name,
-        date: String(row['就诊日期'] || `${today} 12:00`),
-        visitType: row['就诊类型'] === '初诊' ? '初诊' : '复诊',
-        wangZhen: {
-          complexion: String(row['望诊_面色'] || ''),
-          spirit: String(row['望诊_神态'] || ''),
-          tongueBody: String(row['望诊_舌质'] || ''),
-          tongueCoat: String(row['望诊_舌苔'] || ''),
-          customNote: String(row['望诊_自定义补充'] || ''),
-        },
-        wenZhen: {
-          voice: String(row['闻诊_语音'] || ''),
-          breath: String(row['闻诊_呼吸'] || ''),
-          customNote: String(row['闻诊_自定义补充'] || ''),
-        },
-        wenZhenInquiry: {
-          chiefComplaint: String(row['主诉'] || ''),
-          presentIllness: String(row['现病史'] || ''),
-          coldHeat: String(row['问诊_寒热'] || ''),
-          sweat: String(row['问诊_汗出'] || ''),
-          headBody: '',
-          dietDigest: String(row['问诊_饮食'] || ''),
-          sleep: String(row['问诊_睡眠'] || ''),
-          stoolsUrine: '',
-          customNote: String(row['问诊_自定义补充'] || ''),
-        },
-        qieZhen: {
-          pulse: String(row['切诊_脉象'] || ''),
-          abdomen: String(row['切诊_腹诊'] || ''),
-          customNote: String(row['切诊_自定义补充'] || ''),
-        },
-        diagnosis: String(row['中医诊断'] || row['诊断'] || '中医杂病'),
-        syndrome: String(row['中医证候'] || row['证候'] || ''),
-        pathogenesis: String(row['病机分析'] || ''),
-        formulaName: String(row['方剂名称'] || row['处方'] || '自拟方'),
-        herbs,
-        dosesCount: Number(row['剂数']) || 7,
-        usage: String(row['煎服法'] || '水煎服'),
-        advice: String(row['医嘱'] || ''),
-        customContent: String(row['医生自由随记'] || ''),
-        images: attachedImages,
-      });
+      const examText = examTextRaw === '无' ? '' : examTextRaw;
+      const rxText = rxTextRaw === '无' ? '' : rxTextRaw;
+
+      parsedVisits.push(
+        normalizeVisitRecord({
+          id: vId,
+          patientId: pId,
+          patientName: patientMapById.get(pId)!.name,
+          date: String(row['就诊日期'] || `${today} 12:00`),
+          visitType: row['就诊类型'] === '初诊' ? '初诊' : '复诊',
+          wangZhen: {
+            complexion: String(row['望诊_面色'] || ''),
+            spirit: String(row['望诊_神态'] || ''),
+            tongueBody: String(row['望诊_舌质'] || ''),
+            tongueCoat: String(row['望诊_舌苔'] || ''),
+            customNote: String(row['望诊_自定义补充'] || ''),
+          },
+          wenZhen: {
+            voice: String(row['闻诊_语音'] || ''),
+            breath: String(row['闻诊_呼吸'] || ''),
+            customNote: String(row['闻诊_自定义补充'] || ''),
+          },
+          wenZhenInquiry: {
+            chiefComplaint: examText ? '' : String(row['主诉'] || ''),
+            presentIllness: examText || String(row['现病史'] || ''),
+            coldHeat: String(row['问诊_寒热'] || ''),
+            sweat: String(row['问诊_汗出'] || ''),
+            headBody: '',
+            dietDigest: String(row['问诊_饮食'] || ''),
+            sleep: String(row['问诊_睡眠'] || ''),
+            stoolsUrine: '',
+            customNote: String(row['问诊_自定义补充'] || ''),
+          },
+          qieZhen: {
+            pulse: String(row['切诊_脉象'] || ''),
+            abdomen: String(row['切诊_腹诊'] || ''),
+            customNote: String(row['切诊_自定义补充'] || ''),
+          },
+          diagnosis: String(row['中医诊断'] || row['诊断'] || ''),
+          syndrome: String(row['中医证候'] || row['证候'] || ''),
+          pathogenesis: String(row['病机分析'] || ''),
+          formulaName: rxText ? '' : String(row['方剂名称'] || row['处方'] || ''),
+          herbs,
+          dosesCount: Number(row['剂数']) || 0,
+          usage: String(row['煎服法'] || ''),
+          advice: String(row['医嘱'] || ''),
+          customContent: rxText || String(row['医生自由随记'] || ''),
+          images: allImgs,
+          sectionImages: secImgs,
+        })
+      );
     });
 
     const allPatients = Array.from(patientMapById.values());
@@ -1434,16 +2228,19 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
       }
     }
 
-    // Check if this .docx was exported in structured 沐源医话 format
-    const hasStructuredMarkers = paragraphsData.some(
-      (p) => p.text.startsWith('患者档案：') || p.text.startsWith('[就诊记录]')
-    );
+    // Check if this .docx was exported in structured 沐源医话 format (tolerate optional legacy 1./2./3. prefixes)
+    const stripOptDocxNum = (s: string) => s.replace(/^\d+[.、]\s*/, '').trim();
+    const hasStructuredMarkers = paragraphsData.some((p) => {
+      const clean = stripOptDocxNum(p.text);
+      return clean.startsWith('患者档案：') || clean.startsWith('[就诊记录]');
+    });
 
     if (hasStructuredMarkers) {
       const parsedPatients: Patient[] = [];
       const parsedVisits: VisitRecord[] = [];
       let currentPatient: Patient | null = null;
       let currentVisit: VisitRecord | null = null;
+      let activeSection: 'exam' | 'exam_img' | 'rx' | 'rx_img' | null = null;
       const today = getDateStamp();
 
       const parseKvPipe = (str: string) => {
@@ -1458,11 +2255,12 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
       };
 
       for (const para of paragraphsData) {
-        const line = para.text;
+        const line = stripOptDocxNum(para.text);
         if (line.startsWith('患者档案：')) {
           const kv = parseKvPipe(line);
           const name = kv.get('患者档案') || '导入患者';
           const pid = kv.get('患者ID') || `p-docx-${Date.now()}-${parsedPatients.length}`;
+          const addr = kv.get('住址');
           currentPatient = {
             id: pid,
             name,
@@ -1476,9 +2274,11 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
               .map((t) => t.trim())
               .filter((t) => t && t !== '无'),
             allergies: kv.get('过敏史') || '无',
+            ...(addr && addr !== '无' ? { address: addr } : {}),
           };
           parsedPatients.push(currentPatient);
           currentVisit = null;
+          activeSection = null;
           continue;
         }
 
@@ -1517,24 +2317,81 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
               stoolsUrine: '',
             },
             qieZhen: { pulse: '' },
-            diagnosis: '未填',
+            diagnosis: '',
             syndrome: '',
             pathogenesis: '',
-            formulaName: '自拟方',
+            formulaName: '',
             herbs: [],
-            dosesCount: 7,
-            usage: '水煎服',
+            dosesCount: 0,
+            usage: '',
             advice: '',
             images: [],
+            sectionImages: { exam: [], prescription: [] },
+            customContent: '',
           };
           parsedVisits.push(currentVisit);
+          activeSection = null;
           continue;
         }
 
         if (currentVisit) {
-          if (para.images.length > 0) {
-            currentVisit.images = [...(currentVisit.images || []), ...para.images];
+          // Handle section headers first (matches 3-section DOCX export format)
+          if (/^诊疗记录[：:]/.test(line)) {
+            activeSection = 'exam';
+            const remainder = line.replace(/^诊疗记录[：:]/, '').trim();
+            if (remainder && remainder !== '无') {
+              currentVisit.wenZhenInquiry.presentIllness = currentVisit.wenZhenInquiry.presentIllness
+                ? `${currentVisit.wenZhenInquiry.presentIllness}\n${remainder}`
+                : remainder;
+            }
+            continue;
           }
+          if (/^诊疗图片[（(：:]/.test(line)) {
+            activeSection = 'exam_img';
+            continue;
+          }
+          if (/^处方用药与医嘱[：:]/.test(line)) {
+            activeSection = 'rx';
+            const remainder = line.replace(/^处方用药与医嘱[：:]/, '').trim();
+            if (remainder && remainder !== '无') {
+              currentVisit.customContent = currentVisit.customContent
+                ? `${currentVisit.customContent}\n${remainder}`
+                : remainder;
+            }
+            continue;
+          }
+          if (/^处方图片[（(：:]/.test(line)) {
+            activeSection = 'rx_img';
+            continue;
+          }
+
+          if (para.images.length > 0) {
+            const secImgs = currentVisit.sectionImages || { exam: [], prescription: [] };
+            if (activeSection === 'rx' || activeSection === 'rx_img') {
+              secImgs.prescription = [...(secImgs.prescription || []), ...para.images];
+            } else {
+              secImgs.exam = [...(secImgs.exam || []), ...para.images];
+            }
+            currentVisit.sectionImages = secImgs;
+            currentVisit.images = [...(secImgs.exam || []), ...(secImgs.prescription || [])];
+            if (!line) continue;
+          }
+
+          // Multi-line continuation inside 诊疗记录 or 处方用药与医嘱
+          if (activeSection === 'exam' && line && line !== '无') {
+            currentVisit.wenZhenInquiry.presentIllness = currentVisit.wenZhenInquiry.presentIllness
+              ? `${currentVisit.wenZhenInquiry.presentIllness}\n${line}`
+              : line;
+            continue;
+          }
+          if (activeSection === 'rx' && line && line !== '无') {
+            currentVisit.customContent = currentVisit.customContent
+              ? `${currentVisit.customContent}\n${line}`
+              : line;
+            continue;
+          }
+
+          // Legacy label fallback for older DOCX exports
           const colonIdx = line.indexOf('：');
           if (colonIdx > 0) {
             const label = line.slice(0, colonIdx).trim();
@@ -1575,7 +2432,7 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
                 currentVisit.diagnosis = m[1].trim();
                 currentVisit.syndrome = m[2].trim();
               } else {
-                currentVisit.diagnosis = cleanVal || '未填';
+                currentVisit.diagnosis = cleanVal;
               }
             } else if (label === '病机分析') {
               currentVisit.pathogenesis = cleanVal;
@@ -1583,9 +2440,9 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
               const m = cleanVal.match(/^(.+?)（(\d+)剂）$/);
               if (m) {
                 currentVisit.formulaName = m[1].trim();
-                currentVisit.dosesCount = parseInt(m[2], 10) || 7;
+                currentVisit.dosesCount = parseInt(m[2], 10) || 0;
               } else {
-                currentVisit.formulaName = cleanVal || '自拟方';
+                currentVisit.formulaName = cleanVal;
               }
             } else if (label === '药味组成' && cleanVal) {
               currentVisit.herbs = cleanVal
@@ -1604,7 +2461,7 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
                   };
                 });
             } else if (label === '煎服法') {
-              currentVisit.usage = cleanVal || '水煎服';
+              currentVisit.usage = cleanVal;
             } else if (label === '医嘱') {
               currentVisit.advice = cleanVal;
             } else if (label === '医生自由补充随记') {
@@ -1615,11 +2472,12 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
       }
 
       if (parsedPatients.length > 0 && parsedVisits.length > 0) {
+        const normalizedVisits = parsedVisits.map((v) => normalizeVisitRecord(v));
         return {
           mode: 'structured',
           patients: parsedPatients,
-          visits: parsedVisits,
-          imageCount: countImages(parsedVisits),
+          visits: normalizedVisits,
+          imageCount: countImages(normalizedVisits),
           sourceFormat: 'DOCX',
         };
       }

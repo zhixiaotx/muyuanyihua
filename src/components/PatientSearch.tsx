@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Patient, VisitRecord } from '../types';
-import { Search, UserPlus, FileText, Calendar, ChevronRight, Phone, Tag, User, Clock, Trash2, PlusCircle } from 'lucide-react';
+import { Search, UserPlus, User, PlusCircle } from 'lucide-react';
+import clinicBanner from '../assets/images/muyuan_clinic_banner_1797516255627.jpg';
 
 interface PatientSearchProps {
   patients: Patient[];
@@ -37,12 +38,20 @@ export const PatientSearch: React.FC<PatientSearchProps> = ({
     );
   });
 
-  // Get last visit for each patient
-  const getLastVisit = (patientId: string) => {
-    const patientVisits = visits.filter(v => v.patientId === patientId);
-    if (patientVisits.length === 0) return null;
-    // Sort by date desc
-    return patientVisits.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
+  // Get latest image for patient if available across their visits
+  const getPatientImage = (patientId: string): string | null => {
+    const sortedVisits = visits
+      .filter(v => v.patientId === patientId && v.images && v.images.length > 0)
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    return sortedVisits[0]?.images?.[0] || null;
+  };
+
+  // Generate WeChat-style rounded-square contact avatar SVG data URL when no photo is uploaded
+  const getWeChatAvatarUrl = (patient: Patient, index: number): string => {
+    const palette = ['#07C160', '#2782D7', '#FA9D3B', '#10AEFF', '#6467F0', '#F17C67'];
+    const bg = palette[index % palette.length];
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 88"><rect width="88" height="88" fill="${bg}"/><circle cx="44" cy="34" r="15" fill="rgba(255,255,255,0.92)"/><path d="M18 76c0-14.5 11.6-24 26-24s26 9.5 26 24v12H18V76z" fill="rgba(255,255,255,0.92)"/></svg>`;
+    return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
   };
 
   const exactMatch = patients.some(p => p.name === searchTerm.trim());
@@ -50,8 +59,14 @@ export const PatientSearch: React.FC<PatientSearchProps> = ({
   return (
     <div className="max-w-6xl mx-auto px-3 sm:px-4 pt-4 sm:pt-6 pb-28 md:pb-8">
       {/* Search Header Hero */}
-      <div className="bg-gradient-to-r from-emerald-800 to-teal-900 rounded-2xl p-6 md:p-8 text-white shadow-lg mb-8">
-        <div className="max-w-2xl mx-auto text-center space-y-3">
+      <div className="relative overflow-hidden bg-gradient-to-r from-emerald-900 to-teal-900 rounded-2xl p-6 md:p-8 text-white shadow-lg mb-8">
+        <img
+          src={clinicBanner}
+          alt="沐源医话中医数字工作台"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none select-none"
+        />
+        <div className="relative z-10 max-w-2xl mx-auto text-center space-y-3">
           <h2 className="text-2xl md:text-3xl font-bold tracking-tight text-amber-100">
             快捷患者检索与医案工作台
           </h2>
@@ -123,16 +138,9 @@ export const PatientSearch: React.FC<PatientSearchProps> = ({
           </h3>
           <span className="text-xs text-slate-500 bg-slate-200 px-2 py-0.5 rounded-full">按最后就诊排序</span>
         </div>
-        <button
-          onClick={() => onAddNewPatientModal()}
-          className="text-xs bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-1.5 rounded-lg font-medium flex items-center space-x-1 transition shadow-sm"
-        >
-          <UserPlus className="w-3.5 h-3.5" />
-          <span>新建患者</span>
-        </button>
       </div>
 
-      {/* Patient Cards Grid */}
+      {/* Patient List (WeChat UI - Image & Name Only) */}
       {filteredPatients.length === 0 && !searchTerm ? (
         <div className="text-center py-16 bg-white rounded-2xl border border-slate-200 shadow-sm">
           <User className="w-12 h-12 text-slate-300 mx-auto mb-3" />
@@ -140,102 +148,27 @@ export const PatientSearch: React.FC<PatientSearchProps> = ({
           <p className="text-xs text-slate-400 mt-1">点击上方“新建患者”开始记录您的第一位中医病案。</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredPatients.map(patient => {
-            const lastVisit = getLastVisit(patient.id);
-            const visitCount = visits.filter(v => v.patientId === patient.id).length;
+        <div className="bg-white rounded-xl sm:rounded-2xl border border-[#EAEAEA] divide-y divide-[#EDEDED] overflow-hidden shadow-xs">
+          {filteredPatients.map((patient, index) => {
+            const patientPhoto = getPatientImage(patient.id);
+            const avatarSrc = patientPhoto || getWeChatAvatarUrl(patient, index);
 
             return (
               <div
                 key={patient.id}
-                className="bg-white rounded-2xl border border-slate-200 hover:border-emerald-500 shadow-sm hover:shadow-md transition-all p-5 flex flex-col justify-between group"
+                onClick={() => onViewPatientHistory(patient)}
+                className="flex items-center gap-3.5 px-4 py-3 bg-white hover:bg-[#F5F5F5] active:bg-[#E6E6E6] cursor-pointer transition-colors select-none"
               >
-                <div>
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <h4 className="text-lg font-bold text-slate-900 group-hover:text-emerald-800 transition">
-                          {patient.name}
-                        </h4>
-                        <span className="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-medium">
-                          {patient.gender} · {patient.age}岁
-                        </span>
-                      </div>
-                      <div className="flex items-center space-x-2 text-xs text-slate-500 mt-1">
-                        <Phone className="w-3.5 h-3.5 text-slate-400" />
-                        <span>{patient.phone || '未填手机号'}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center space-x-1">
-                      <button
-                        onClick={() => onViewPatientHistory(patient)}
-                        className="text-xs bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 p-2 rounded-lg transition"
-                        title="查看历史医案"
-                      >
-                        <FileText className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => onDeletePatient(patient.id)}
-                        className="text-xs bg-slate-100 hover:bg-red-50 text-slate-400 hover:text-red-600 p-2 rounded-lg transition"
-                        title="删除患者档案"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Tags */}
-                  {patient.tags.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mt-3">
-                      {patient.tags.map((tag, idx) => (
-                        <span key={idx} className="text-[11px] bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-md font-medium border border-emerald-100">
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Last Visit Summary box */}
-                  <div className="mt-4 pt-3 border-t border-slate-100 text-xs">
-                    {lastVisit ? (
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-slate-500">
-                          <span className="flex items-center font-medium text-emerald-700">
-                            <Clock className="w-3.5 h-3.5 mr-1" />
-                            {lastVisit.date} ({lastVisit.visitType})
-                          </span>
-                          <span>共 {visitCount} 次诊疗</span>
-                        </div>
-                        <p className="text-slate-700 font-medium truncate">
-                          诊断: {lastVisit.diagnosis || '未填'}
-                        </p>
-                        <p className="text-slate-500 truncate">
-                          方剂: {lastVisit.formulaName || '未开方'}
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="text-slate-400 italic py-1">
-                        暂无看诊记录（建档日期: {patient.firstVisitDate}）
-                      </div>
-                    )}
-                  </div>
+                <div className="w-11 h-11 rounded-[6px] overflow-hidden shrink-0 bg-[#F2F2F2] border border-black/5">
+                  <img
+                    src={avatarSrc}
+                    alt={patient.name}
+                    className="w-full h-full object-cover block"
+                  />
                 </div>
-
-                {/* Actions Footer */}
-                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <button
-                    onClick={() => onViewPatientHistory(patient)}
-                    className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-xl text-xs font-semibold text-center transition flex items-center justify-center space-x-1"
-                  >
-                    <span>历史医案 ({visitCount})</span>
-                  </button>
-                  <button
-                    onClick={() => onStartNewConsultation()} // We can prefill patient inside ConsultationForm
-                    className="flex-1 bg-emerald-700 hover:bg-emerald-600 text-white py-2 rounded-xl text-xs font-semibold text-center transition flex items-center justify-center space-x-1 shadow-sm"
-                  >
-                    <span>+ 开始看诊</span>
-                  </button>
-                </div>
+                <span className="text-[16px] font-medium text-[#191919] truncate">
+                  {patient.name}
+                </span>
               </div>
             );
           })}

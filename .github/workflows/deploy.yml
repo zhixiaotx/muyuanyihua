@@ -107,12 +107,21 @@ jobs:
           VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY }}
           VITE_APP_VERSION: ${{ needs.prepare-version.outputs.version }}
 
-      - name: Package Windows Portable Zips (x32 / x64)
+      - name: Package Windows Portable Zips (x32 / x64) with Icon & Launcher
         run: |
-          New-Item -ItemType Directory -Force -Path release_builds | Out-Null
+          New-Item -ItemType Directory -Force -Path release_builds, win_pkg | Out-Null
+          Copy-Item -Path dist\* -Destination win_pkg -Recurse -Force
+          if (Test-Path public\favicon.ico) { Copy-Item public\favicon.ico win_pkg\muyuan-yihua.ico -Force }
+          @"
+          @echo off
+          chcp 65001 >nul
+          echo 正在启动 沐源医话 本地服务，请勿关闭此窗口...
+          start "" http://localhost:4173
+          npx --yes serve . -l 4173
+          "@ | Set-Content -Path win_pkg\启动沐源医话.bat -Encoding UTF8
           $ver = "${{ needs.prepare-version.outputs.version }}"
-          Compress-Archive -Path dist\* -DestinationPath "release_builds\muyuan-yihua-$ver-windows-x64-portable.zip" -Force
-          Compress-Archive -Path dist\* -DestinationPath "release_builds\muyuan-yihua-$ver-windows-x32-portable.zip" -Force
+          Compress-Archive -Path win_pkg\* -DestinationPath "release_builds\muyuan-yihua-$ver-windows-x64-portable.zip" -Force
+          Compress-Archive -Path win_pkg\* -DestinationPath "release_builds\muyuan-yihua-$ver-windows-x32-portable.zip" -Force
 
       - name: Upload Desktop Artifacts
         uses: actions/upload-artifact@v6
@@ -150,10 +159,37 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Initialize Capacitor Android Platform & Inject Version
+      - name: Initialize Capacitor Android Platform & Inject Version and App Icon
         run: |
           npx cap add android || true
           npx cap sync android
+          if [ -f android/app/src/main/AndroidManifest.xml ]; then
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/src/main/AndroidManifest.xml";
+              let xml = fs.readFileSync(p, "utf8");
+              if (!xml.includes("usesCleartextTraffic")) {
+                xml = xml.replace("<application", "<application android:usesCleartextTraffic=\"true\"");
+              }
+              const perms = [
+                "<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />",
+                "<uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"29\" />"
+              ];
+              for (const perm of perms) {
+                const nameMatch = perm.match(/android:name="([^"]+)"/)[1];
+                if (!xml.includes(nameMatch)) {
+                  xml = xml.replace("</manifest>", `    ${perm}\n</manifest>`);
+                }
+              }
+              fs.writeFileSync(p, xml);
+            '
+          fi
+          if [ -d assets/android ]; then
+            cp -rf assets/android/mipmap-* android/app/src/main/res/
+          fi
+          if [ -f android/app/src/main/res/values/ic_launcher_background.xml ]; then
+            sed -i 's/#[0-9a-fA-F]\{6\}/#065F46/g' android/app/src/main/res/values/ic_launcher_background.xml || true
+          fi
           if [ -f android/app/build.gradle ]; then
             sed -i 's/versionCode [0-9]\+/versionCode ${{ needs.prepare-version.outputs.build_number }}/' android/app/build.gradle
             sed -i 's/versionName "[^"]*"/versionName "${{ needs.prepare-version.outputs.version_number }}"/' android/app/build.gradle

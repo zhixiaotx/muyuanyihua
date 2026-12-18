@@ -1,8 +1,27 @@
 import React, { useState } from 'react';
-import { Patient, VisitRecord, Herb, FormulaTemplate } from '../types';
-import { Stethoscope, Sparkles, Plus, Trash2, ArrowLeft, Check, BookOpen, Clock, AlertCircle, Camera, Image as ImageIcon, X, PlusCircle, UserPlus } from 'lucide-react';
-import { GoogleGenAI } from '@google/genai';
+import { Patient, VisitRecord, FormulaTemplate } from '../types';
+import {
+  Stethoscope,
+  Sparkles,
+  ArrowLeft,
+  Check,
+  AlertCircle,
+  Camera,
+  Image as ImageIcon,
+  X,
+  UserPlus,
+  FileText,
+  ZoomIn,
+} from 'lucide-react';
 import { NewPatientModal } from './NewPatientModal';
+import { ConfirmModal } from './ConfirmModal';
+import { FormulaLibraryModal } from './FormulaLibraryModal';
+import { loadAiProfiles, loadActiveAiProfileId } from '../utils/aiApiConfig';
+import {
+  getVisitExamSummaryText,
+  getVisitPrescriptionSummaryText,
+  normalizeVisitRecord,
+} from '../utils/exportImport';
 
 interface ConsultationFormProps {
   patients: Patient[];
@@ -14,6 +33,46 @@ interface ConsultationFormProps {
   formulas: FormulaTemplate[];
 }
 
+const buildInitialExamText = (visit?: VisitRecord | null): string => {
+  if (!visit) return '';
+  return getVisitExamSummaryText(normalizeVisitRecord(visit));
+};
+
+const buildInitialPrescriptionText = (visit?: VisitRecord | null): string => {
+  if (!visit) return '';
+  return getVisitPrescriptionSummaryText(normalizeVisitRecord(visit));
+};
+
+const formatNowDateTime = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
+    now.getMinutes()
+  ).padStart(2, '0')}`;
+};
+
+const SAMPLE_CONSULTATION_TEMPLATES = [
+  {
+    examText:
+      '发热微恶寒3日，伴右侧胁肋隐胀、口苦咽干、纳谷不馨，颈项及肩背轻微酸紧。\n舌淡红、苔薄白微黄，脉浮弦。\n辨证：太阳少阳并病，营卫不和，枢机不利。',
+    prescriptionText:
+      '柴胡桂枝汤加减（5剂）\n柴胡 12g，黄芩 9g，法半夏 9g，党参 9g，桂枝 9g，白芍 9g，生姜 3片，大枣 4枚，炙甘草 6g\n用法：每日1剂，分早晚两次温服；服后可饮热稀粥助微汗，注意避风寒及生冷油腻。',
+  },
+  {
+    examText:
+      '胃脘痞满堵闷两月余，进食后加重，偶见反酸嗳气、心下嘈杂，大便偏溏、日行2~3次。\n舌淡红、苔薄黄腻，脉弦滑。\n辨证：中焦脾胃虚弱，寒热错杂，气机升降失司。',
+    prescriptionText:
+      '半夏泻心汤化裁（7剂）\n法半夏 12g，黄芩 9g，黄连 4g，干姜 6g，党参 12g，炒白术 12g，焦山楂 10g，大枣 4枚，炙甘草 6g\n用法：每日1剂，饭后温服；忌辛辣生冷及浓茶咖啡，三餐宜定时定量、细嚼慢咽。',
+  },
+  {
+    examText:
+      '入睡困难、夜寐易醒多梦半年余，醒后难复入睡，伴心悸烦躁、神疲乏力及偶发耳鸣。\n舌偏红、少苔，脉细数略弦。\n辨证：肝血不足，虚热内扰，心神失养。',
+    prescriptionText:
+      '酸枣仁汤合桂枝甘草龙骨牡蛎汤（7剂）\n炒酸枣仁 24g（捣），知母 9g，茯苓 15g，川芎 6g，桂枝 9g，炙甘草 6g，煅龙骨 20g（先煎），煅牡蛎 20g（先煎），合欢皮 12g\n用法：每日1剂，午后及睡前1小时各温服1次；晚间宜静心避燥，减少电子屏幕刺激。',
+  },
+];
+
 export const ConsultationForm: React.FC<ConsultationFormProps> = ({
   patients,
   selectedPatientId,
@@ -21,176 +80,180 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
   onAddPatient,
   onSaveVisit,
   onCancel,
-  formulas
+  formulas,
 }) => {
-  const [patientId, setPatientId] = useState(editingVisit?.patientId || selectedPatientId || (patients[0]?.id || ''));
+  const [patientId, setPatientId] = useState(
+    editingVisit?.patientId || selectedPatientId || patients[0]?.id || ''
+  );
   const [isQuickAddPatientOpen, setIsQuickAddPatientOpen] = useState(false);
-  const [visitType, setVisitType] = useState<'初诊' | '复诊'>(editingVisit?.visitType || '复诊');
-  
-  // 望诊
-  const [complexion, setComplexion] = useState(editingVisit?.wangZhen.complexion || '');
-  const [spirit, setSpirit] = useState(editingVisit?.wangZhen.spirit || '');
-  const [tongueBody, setTongueBody] = useState(editingVisit?.wangZhen.tongueBody || '');
-  const [tongueCoat, setTongueCoat] = useState(editingVisit?.wangZhen.tongueCoat || '');
-  const [sublingual, setSublingual] = useState(editingVisit?.wangZhen.sublingual || '');
-  const [wangZhenCustom, setWangZhenCustom] = useState(editingVisit?.wangZhen.customNote || '');
+  const [visitType, setVisitType] = useState<'初诊' | '复诊'>(
+    editingVisit?.visitType || '复诊'
+  );
+  const [visitDate, setVisitDate] = useState(
+    () => editingVisit?.date || formatNowDateTime()
+  );
 
-  // 闻诊
-  const [voice, setVoice] = useState(editingVisit?.wenZhen.voice || '');
-  const [breath, setBreath] = useState(editingVisit?.wenZhen.breath || '');
-  const [wenZhenCustom, setWenZhenCustom] = useState(editingVisit?.wenZhen.customNote || '');
+  // 2 unified Text + Image sections
+  const [examText, setExamText] = useState(() => buildInitialExamText(editingVisit));
+  const [examImages, setExamImages] = useState<string[]>(() => {
+    if (editingVisit?.sectionImages) {
+      return Array.from(
+        new Set([
+          ...(editingVisit.sectionImages.exam || []),
+          ...(editingVisit.sectionImages.diagnosis || []),
+        ])
+      );
+    }
+    return editingVisit?.images || [];
+  });
 
-  // 问诊
-  const [chiefComplaint, setChiefComplaint] = useState(editingVisit?.wenZhenInquiry.chiefComplaint || '');
-  const [presentIllness, setPresentIllness] = useState(editingVisit?.wenZhenInquiry.presentIllness || '');
-  const [coldHeat, setColdHeat] = useState(editingVisit?.wenZhenInquiry.coldHeat || '');
-  const [sweat, setSweat] = useState(editingVisit?.wenZhenInquiry.sweat || '');
-  const [headBody, setHeadBody] = useState(editingVisit?.wenZhenInquiry.headBody || '');
-  const [dietDigest, setDietDigest] = useState(editingVisit?.wenZhenInquiry.dietDigest || '');
-  const [sleep, setSleep] = useState(editingVisit?.wenZhenInquiry.sleep || '');
-  const [stoolsUrine, setStoolsUrine] = useState(editingVisit?.wenZhenInquiry.stoolsUrine || '');
-  const [wenZhenInquiryCustom, setWenZhenInquiryCustom] = useState(editingVisit?.wenZhenInquiry.customNote || '');
+  const [prescriptionText, setPrescriptionText] = useState(() =>
+    buildInitialPrescriptionText(editingVisit)
+  );
+  const [prescriptionImages, setPrescriptionImages] = useState<string[]>(
+    () => editingVisit?.sectionImages?.prescription || []
+  );
 
-  // 切诊
-  const [pulse, setPulse] = useState(editingVisit?.qieZhen.pulse || '');
-  const [abdomen, setAbdomen] = useState(editingVisit?.qieZhen.abdomen || '');
-  const [qieZhenCustom, setQieZhenCustom] = useState(editingVisit?.qieZhen.customNote || '');
-
-  // 辨证论治
-  const [diagnosis, setDiagnosis] = useState(editingVisit?.diagnosis || '');
-  const [syndrome, setSyndrome] = useState(editingVisit?.syndrome || '');
-  const [pathogenesis, setPathogenesis] = useState(editingVisit?.pathogenesis || '');
-
-  // 处方
-  const [formulaName, setFormulaName] = useState(editingVisit?.formulaName || '');
-  const [herbs, setHerbs] = useState<Herb[]>(editingVisit?.herbs || [
-    { name: '党参', dosage: '15g' },
-    { name: '白术', dosage: '15g' },
-    { name: '茯苓', dosage: '15g' },
-    { name: '炙甘草', dosage: '6g' }
-  ]);
-  const [dosesCount, setDosesCount] = useState<number>(editingVisit?.dosesCount || 7);
-  const [usage, setUsage] = useState(editingVisit?.usage || '水煎服，每日一剂，早晚温服。');
-  const [advice, setAdvice] = useState(editingVisit?.advice || '注意调畅情志，起居有常，忌食生冷油腻。');
-  const [customContent, setCustomContent] = useState(editingVisit?.customContent || '');
-
-  // Images state (Local Base64 storage)
-  const [images, setImages] = useState<string[]>(editingVisit?.images || []);
-
-  // AI loading state
+  // AI loading & validation state
   const [isAiLoading, setIsAiLoading] = useState(false);
-  const [aiError, setAiError] = useState('');
+  const [formError, setFormError] = useState('');
+  const [sampleIndex, setSampleIndex] = useState(0);
+  const [previewModalImage, setPreviewModalImage] = useState<string | null>(null);
+  const [isFormulaPickerOpen, setIsFormulaPickerOpen] = useState(false);
+  const [pendingImageDelete, setPendingImageDelete] = useState<{
+    index: number;
+    imgSrc: string;
+    setter: React.Dispatch<React.SetStateAction<string[]>>;
+  } | null>(null);
 
-  const currentPatient = patients.find(p => p.id === patientId);
+  const currentPatient = patients.find((p) => p.id === patientId);
 
-  // Handle image upload from computer or phone camera
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
-    Array.from(files).forEach(file => {
+  const compressImageFile = (file: File): Promise<string> =>
+    new Promise((resolve) => {
       const reader = new FileReader();
       reader.onload = (event) => {
-        const base64Str = event.target?.result as string;
-        if (base64Str) {
-          setImages(prev => [...prev, base64Str]);
+        const rawDataUrl = event.target?.result as string;
+        if (!rawDataUrl) {
+          resolve('');
+          return;
         }
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1400;
+          const w = img.naturalWidth || maxDim;
+          const h = img.naturalHeight || maxDim;
+          if (w <= maxDim && h <= maxDim && file.size <= 350 * 1024) {
+            resolve(rawDataUrl);
+            return;
+          }
+          const ratio = Math.min(maxDim / w, maxDim / h, 1);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(w * ratio));
+          canvas.height = Math.max(1, Math.round(h * ratio));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(rawDataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          try {
+            resolve(canvas.toDataURL('image/jpeg', 0.82));
+          } catch {
+            resolve(rawDataUrl);
+          }
+        };
+        img.onerror = () => resolve(rawDataUrl);
+        img.src = rawDataUrl;
       };
+      reader.onerror = () => resolve('');
       reader.readAsDataURL(file);
     });
+
+  const handleSectionImageUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    setter: React.Dispatch<React.SetStateAction<string[]>>
+  ) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const fileList = Array.from(files);
+    e.target.value = '';
+    const encoded = (await Promise.all(fileList.map(compressImageFile))).filter(Boolean);
+    if (encoded.length > 0) {
+      setter((prev) => [...prev, ...encoded]);
+    }
   };
 
-  const handleRemoveImage = (index: number) => {
-    setImages(images.filter((_, i) => i !== index));
+  const handleRemoveSectionImage = (
+    index: number,
+    setter: React.Dispatch<React.SetStateAction<string[]>>
+  ) => {
+    setter((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // Quick sample template fill matching user prompt ("腰痛，头晕头痛……")
   const handleFillSampleTemplate = () => {
-    setChiefComplaint('突发或反复腰痛，伴头晕头痛，睡眠欠佳。');
-    setPresentIllness('患者近期劳累后出现腰部酸痛，牵扯下肢，伴头部昏沉胀痛，遇劳加重。');
-    setComplexion('面色少华');
-    setSpirit('神情疲倦');
-    setTongueBody('舌质淡暗，边有齿痕');
-    setTongueCoat('苔白腻');
-    setPulse('脉沉细弦');
-    setDiagnosis('腰痛病、眩晕');
-    setSyndrome('气虚血瘀兼肝阳上亢证');
-    setPathogenesis('肾气亏虚，气虚血瘀，清阳不升。');
-    setFormulaName('独活寄生汤合天麻钩藤饮加减');
-    setHerbs([
-      { name: '独活', dosage: '12g' },
-      { name: '桑寄生', dosage: '15g' },
-      { name: '杜仲', dosage: '15g' },
-      { name: '牛膝', dosage: '12g' },
-      { name: '天麻', dosage: '10g' },
-      { name: '钩藤', dosage: '15g', note: '后下' },
-      { name: '川芎', dosage: '10g' },
-      { name: '赤芍', dosage: '12g' },
-      { name: '炙甘草', dosage: '6g' }
-    ]);
+    setFormError('');
+    const template = SAMPLE_CONSULTATION_TEMPLATES[sampleIndex];
+    setExamText(template.examText);
+    setPrescriptionText(template.prescriptionText);
+    setSampleIndex((prev) => (prev + 1) % SAMPLE_CONSULTATION_TEMPLATES.length);
   };
 
-  const handleAddHerb = () => {
-    setHerbs([...herbs, { name: '', dosage: '10g' }]);
+  const handleInsertFormulaText = (f: FormulaTemplate) => {
+    const herbsLine = f.composition
+      .map((h) => `${h.name} ${h.dosage}${h.note ? `(${h.note})` : ''}`)
+      .join('，');
+    const block = `${f.name}（7剂）\n${herbsLine}`;
+    setPrescriptionText((prev) => (prev.trim() ? `${prev.trim()}\n\n${block}` : block));
   };
 
-  const handleRemoveHerb = (index: number) => {
-    setHerbs(herbs.filter((_, i) => i !== index));
-  };
-
-  const handleHerbChange = (index: number, field: keyof Herb, value: string) => {
-    const updated = [...herbs];
-    updated[index] = { ...updated[index], [field]: value };
-    setHerbs(updated);
-  };
-
-  const handleApplyFormula = (f: FormulaTemplate) => {
-    setFormulaName(f.name);
-    setHerbs([...f.composition]);
-  };
-
-  // AI Assistant using Gemini API
   const handleAiAnalyze = async () => {
     setIsAiLoading(true);
-    setAiError('');
+    setFormError('');
     try {
-      const ai = new GoogleGenAI();
-      const prompt = `你是一位资深的中医临床专家。请根据以下患者的四诊信息进行中医辨证论治分析，并给出【中医诊断】、【证候】、【病机分析】以及【推荐方剂与药味加减】建议：
-患者性别：${currentPatient?.gender || '未填'}，年龄：${currentPatient?.age || '未填'}岁
-主诉：${chiefComplaint || '无'}
-现病史：${presentIllness || '无'}
-望诊：面色 ${complexion || '无'}，神态 ${spirit || '无'}，舌质 ${tongueBody || '无'}，舌苔 ${tongueCoat || '无'}
-闻诊：语音 ${voice || '无'}，呼吸 ${breath || '无'}
-问诊：寒热 ${coldHeat || '无'}，汗出 ${sweat || '无'}，饮食 ${dietDigest || '无'}，睡眠 ${sleep || '无'}，二便 ${stoolsUrine || '无'}
-切诊：脉象 ${pulse || '无'}，腹诊 ${abdomen || '无'}
+      const profiles = loadAiProfiles();
+      const activeId = loadActiveAiProfileId();
+      const activeProfile = profiles.find((p) => p.id === activeId) || profiles[0];
 
-请严格按照以下JSON格式返回结果（只返回合法的JSON，不要有Markdown代码块之外的多余解释）：
-{
-  "diagnosis": "...",
-  "syndrome": "...",
-  "pathogenesis": "...",
-  "formulaName": "...",
-  "herbs": [{"name": "药名", "dosage": "克数", "note": "备注"}],
-  "advice": "..."
-}`;
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt
+      const res = await fetch('/api/ai/analyze-case', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientInfo: currentPatient,
+          visitRecord: {
+            date: visitDate,
+            visitType,
+            wangZhen: { complexion: '', spirit: '', tongueBody: '', tongueCoat: '' },
+            wenZhen: { voice: '', breath: '' },
+            wenZhenInquiry: {
+              chiefComplaint: '',
+              presentIllness: examText,
+              coldHeat: '',
+              sweat: '',
+              headBody: '',
+              dietDigest: '',
+              sleep: '',
+              stoolsUrine: '',
+            },
+            qieZhen: { pulse: '' },
+            prescriptionText,
+          },
+          apiConfig: activeProfile,
+        }),
       });
 
-      const text = response.text || '';
-      const jsonStr = text.replace(/```json/g, '').replace(/```/g, '').trim();
-      const data = JSON.parse(jsonStr);
-
-      if (data.diagnosis) setDiagnosis(data.diagnosis);
-      if (data.syndrome) setSyndrome(data.syndrome);
-      if (data.pathogenesis) setPathogenesis(data.pathogenesis);
-      if (data.formulaName) setFormulaName(data.formulaName);
-      if (data.herbs && Array.isArray(data.herbs)) setHerbs(data.herbs);
-      if (data.advice) setAdvice(data.advice);
+      const data = await res.json();
+      if (data.success && data.analysis) {
+        setExamText((prev) =>
+          prev.trim()
+            ? `${prev.trim()}\n\n【AI 智能辨证分析 (${activeProfile.name})】\n${data.analysis}`
+            : `【AI 智能辨证分析 (${activeProfile.name})】\n${data.analysis}`
+        );
+      } else {
+        setFormError(data.error || 'AI 智能辨证分析失败。');
+      }
     } catch (err: any) {
       console.error(err);
-      setAiError('AI 智能辨证调用失败，请检查网络或自行填写。');
+      setFormError('AI 智能辨证调用失败，请检查网络或 API Key 设置。');
     } finally {
       setIsAiLoading(false);
     }
@@ -198,43 +261,154 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
+
     if (!currentPatient) {
-      alert('请选择患者');
+      setFormError('请先选择或添加一位患者后再保存。');
       return;
     }
-    const now = new Date();
-    const dateStr = editingVisit?.date || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
-    const visit: VisitRecord = {
-      id: editingVisit?.id || ('v-' + Date.now()),
+    const allImages = [...examImages, ...prescriptionImages];
+    if (!examText.trim() && !prescriptionText.trim() && allImages.length === 0) {
+      setFormError('请至少输入一段文字或导入一张图片后再保存。');
+      return;
+    }
+
+    const dateStr = visitDate.trim() || editingVisit?.date || formatNowDateTime();
+
+    const visit: VisitRecord = normalizeVisitRecord({
+      id: editingVisit?.id || 'v-' + Date.now(),
       patientId: currentPatient.id,
       patientName: currentPatient.name,
       date: dateStr,
       visitType,
-      wangZhen: { complexion, spirit, tongueBody, tongueCoat, sublingual, customNote: wangZhenCustom },
-      wenZhen: { voice, breath, customNote: wenZhenCustom },
-      wenZhenInquiry: { chiefComplaint, presentIllness, coldHeat, sweat, headBody, dietDigest, sleep, stoolsUrine, customNote: wenZhenInquiryCustom },
-      qieZhen: { pulse, abdomen, customNote: qieZhenCustom },
-      diagnosis: diagnosis || '中医杂病',
-      syndrome: syndrome || '气血阴阳失调',
-      pathogenesis,
-      formulaName: formulaName || '自拟方',
-      herbs: herbs.filter(h => h.name.trim() !== ''),
-      dosesCount,
-      usage,
-      advice,
-      images,
-      customContent
-    };
+      createdAt: editingVisit?.createdAt,
+      wangZhen: {
+        complexion: '',
+        spirit: '',
+        tongueBody: '',
+        tongueCoat: '',
+      },
+      wenZhen: {
+        voice: '',
+        breath: '',
+      },
+      wenZhenInquiry: {
+        chiefComplaint: '',
+        presentIllness: examText.trim(),
+        coldHeat: '',
+        sweat: '',
+        headBody: '',
+        dietDigest: '',
+        sleep: '',
+        stoolsUrine: '',
+      },
+      qieZhen: {
+        pulse: '',
+      },
+      diagnosis: '',
+      syndrome: '',
+      pathogenesis: '',
+      formulaName: '',
+      herbs: [],
+      dosesCount: 0,
+      usage: '',
+      advice: '',
+      images: allImages,
+      sectionImages: {
+        exam: examImages,
+        prescription: prescriptionImages,
+      },
+      customContent: prescriptionText.trim(),
+    });
 
     onSaveVisit(visit);
   };
+
+  const renderImageImporter = (
+    sectionImages: string[],
+    setter: React.Dispatch<React.SetStateAction<string[]>>,
+    hint: string
+  ) => (
+    <div className="bg-slate-50 p-3 sm:p-4 rounded-xl border border-slate-200 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center space-x-2 min-w-0">
+          <ImageIcon className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span className="text-xs font-bold text-slate-700">
+            {hint}（已导入 {sectionImages.length} 张）
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="cursor-pointer bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center space-x-1 shadow-xs">
+            <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+            <span>导入多张图片</span>
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={(e) => handleSectionImageUpload(e, setter)}
+              className="hidden"
+            />
+          </label>
+          <label className="cursor-pointer bg-amber-600 hover:bg-amber-500 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center space-x-1 shadow-xs">
+            <Camera className="w-3.5 h-3.5 shrink-0" />
+            <span>拍照 / 连拍上传</span>
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              multiple
+              onChange={(e) => handleSectionImageUpload(e, setter)}
+              className="hidden"
+            />
+          </label>
+        </div>
+      </div>
+
+      {sectionImages.length > 0 && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+          {sectionImages.map((img, idx) => (
+            <div
+              key={idx}
+              onClick={() => setPreviewModalImage(img)}
+              className="relative group rounded-xl overflow-hidden border border-slate-200 bg-white shadow-xs aspect-square cursor-zoom-in"
+              title="点击放大查看图片"
+            >
+              <img
+                src={img}
+                alt={`导入图片 ${idx + 1}`}
+                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+              />
+              <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
+                <div className="bg-black/60 text-white p-1.5 rounded-full flex items-center justify-center shadow">
+                  <ZoomIn className="w-4 h-4" />
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPendingImageDelete({ index: idx, imgSrc: img, setter });
+                }}
+                className="absolute top-1.5 right-1.5 bg-red-600 hover:bg-red-700 text-white p-1 rounded-full shadow transition opacity-90 sm:opacity-80 sm:group-hover:opacity-100 z-10"
+                title="删除此图片"
+                aria-label="删除此图片"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="max-w-5xl mx-auto px-2.5 sm:px-4 py-3 sm:py-6 w-full max-w-full overflow-x-hidden">
       {/* Top Bar */}
       <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
         <button
+          type="button"
           onClick={onCancel}
           className="flex items-center space-x-1 text-slate-600 hover:text-slate-900 bg-white px-3 py-2 rounded-xl border border-slate-200 text-sm font-medium transition shadow-sm"
         >
@@ -246,9 +420,10 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
           <button
             type="button"
             onClick={handleFillSampleTemplate}
+            title="点击可依次切换填入 3 组常见经方临床医案样例"
             className="flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-sm"
           >
-            <span>✨ 填入腰痛/头晕样例</span>
+            <span>✨ 填入样例</span>
           </button>
           <button
             type="button"
@@ -262,27 +437,33 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
         </div>
       </div>
 
-      {aiError && (
+      {formError && (
         <div className="mb-4 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm flex items-center space-x-2">
           <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
-          <span>{aiError}</span>
+          <span>{formError}</span>
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
-        {/* Patient Header Card */}
+        {/* 1. Patient Header Card */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="text-lg sm:text-xl font-bold text-slate-900 flex flex-wrap items-center gap-2">
-                <span>{editingVisit ? '修改中医临床医案' : '书写患者看诊资料'}</span>
-                <span className="text-xs bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full font-medium">四诊合参与自定义扩展</span>
+                <span>{editingVisit ? '修改患者图文医案' : '书写患者图文看诊资料'}</span>
+                <span className="text-xs bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full font-medium">
+                  自由文字 + 本地图片
+                </span>
               </h2>
-              <p className="text-xs text-slate-500 mt-1">支持记录主诉、诊断、处方及各模块下方的自定义内容扩展。</p>
+              <p className="text-xs text-slate-500 mt-1">
+                支持在各板块直接输入文字与拍照/导入图片，自动保存至本地。
+              </p>
             </div>
             <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
               <div className="w-full sm:w-auto min-w-0">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">选择患者（可直接添加新患者）</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  选择患者（可直接添加新患者）
+                </label>
                 <div className="flex items-center gap-2">
                   <select
                     value={patientId}
@@ -296,7 +477,7 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
                     className="flex-1 min-w-0 sm:w-auto bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   >
                     {patients.length === 0 && <option value="">暂无患者，请先添加</option>}
-                    {patients.map(p => (
+                    {patients.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name} ({p.gender}, {p.age}岁, 电话: {p.phone || '无'})
                       </option>
@@ -315,19 +496,37 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
                 </div>
               </div>
               <div className="w-full sm:w-auto">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">就诊时间</label>
+                <input
+                  type="text"
+                  value={visitDate}
+                  onChange={(e) => setVisitDate(e.target.value)}
+                  placeholder="YYYY-MM-DD HH:mm"
+                  className="w-full sm:w-40 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div className="w-full sm:w-auto">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">就诊类型</label>
                 <div className="flex bg-slate-100 p-1 rounded-xl w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => setVisitType('初诊')}
-                    className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition ${visitType === '初诊' ? 'bg-emerald-700 text-white shadow' : 'text-slate-600 hover:text-slate-900'}`}
+                    className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition ${
+                      visitType === '初诊'
+                        ? 'bg-emerald-700 text-white shadow'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
                   >
                     初诊
                   </button>
                   <button
                     type="button"
                     onClick={() => setVisitType('复诊')}
-                    className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition ${visitType === '复诊' ? 'bg-emerald-700 text-white shadow' : 'text-slate-600 hover:text-slate-900'}`}
+                    className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition ${
+                      visitType === '复诊'
+                        ? 'bg-emerald-700 text-white shadow'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
                   >
                     复诊
                   </button>
@@ -337,442 +536,87 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
           </div>
         </div>
 
-        {/* 四诊合参模块 (Four Examinations) */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
+        {/* 2. 四诊与病情记录（文字输入 + 导入图片） */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-4">
           <h3 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center space-x-2">
             <Stethoscope className="w-5 h-5 text-emerald-700" />
-            <span>四诊合参 (望、闻、问、切)</span>
+            <span>诊疗记录+图片导入</span>
           </h3>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* 1. 望诊 */}
-            <div className="space-y-4 bg-slate-50/70 p-4 rounded-xl border border-slate-100">
-              <h4 className="text-xs font-bold text-emerald-800 uppercase tracking-wider">一、望诊 (Inspection)</h4>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">面色神态</label>
-                  <input
-                    type="text"
-                    value={complexion}
-                    onChange={(e) => setComplexion(e.target.value)}
-                    placeholder="如：面色少华、黯淡"
-                    className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">神气</label>
-                  <input
-                    type="text"
-                    value={spirit}
-                    onChange={(e) => setSpirit(e.target.value)}
-                    placeholder="如：神疲乏力、精神尚可"
-                    className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">舌质</label>
-                  <input
-                    type="text"
-                    value={tongueBody}
-                    onChange={(e) => setTongueBody(e.target.value)}
-                    placeholder="如：舌质淡暗、胖大有齿痕"
-                    className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">舌苔</label>
-                  <input
-                    type="text"
-                    value={tongueCoat}
-                    onChange={(e) => setTongueCoat(e.target.value)}
-                    placeholder="如：苔白腻、薄黄"
-                    className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
+          <textarea
+            value={examText}
+            onChange={(e) => setExamText(e.target.value)}
+            placeholder="请自由输入患者主诉、现病史、望闻问切（面色、舌苔、脉象等）文字记录..."
+            rows={5}
+            className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 leading-relaxed"
+          />
 
-              {/* 望诊下方自定义内容 */}
-              <div className="pt-2 border-t border-slate-200/60">
-                <label className="block text-xs font-semibold text-emerald-900 mb-1">+ 自定义望诊补充内容</label>
-                <input
-                  type="text"
-                  value={wangZhenCustom}
-                  onChange={(e) => setWangZhenCustom(e.target.value)}
-                  placeholder="可在此输入其他望诊细节（如：眼睑浮肿、爪甲微青等）..."
-                  className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 text-sm text-slate-900"
-                />
-              </div>
-            </div>
-
-            {/* 2. 闻诊 */}
-            <div className="space-y-4 bg-slate-50/70 p-4 rounded-xl border border-slate-100">
-              <h4 className="text-xs font-bold text-emerald-800 uppercase tracking-wider">二、闻诊 (Auscultation & Olfaction)</h4>
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">语音气息</label>
-                  <input
-                    type="text"
-                    value={voice}
-                    onChange={(e) => setVoice(e.target.value)}
-                    placeholder="如：语声低微、气短懒言"
-                    className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">呼吸气味</label>
-                  <input
-                    type="text"
-                    value={breath}
-                    onChange={(e) => setBreath(e.target.value)}
-                    placeholder="如：呼吸稍促、无异常气味"
-                    className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-
-              {/* 闻诊下方自定义内容 */}
-              <div className="pt-2 border-t border-slate-200/60">
-                <label className="block text-xs font-semibold text-emerald-900 mb-1">+ 自定义闻诊补充内容</label>
-                <input
-                  type="text"
-                  value={wenZhenCustom}
-                  onChange={(e) => setWenZhenCustom(e.target.value)}
-                  placeholder="可在此输入其他闻诊细节（如：咳嗽音色、异常气味等）..."
-                  className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 text-sm text-slate-900"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* 3. 问诊 */}
-          <div className="space-y-4 bg-slate-50/70 p-4 rounded-xl border border-slate-100">
-            <h4 className="text-xs font-bold text-emerald-800 uppercase tracking-wider">三、问诊 (主诉、现病史与症状)</h4>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-emerald-900 mb-1">主诉 (Chief Complaint) *</label>
-                <input
-                  type="text"
-                  value={chiefComplaint}
-                  onChange={(e) => setChiefComplaint(e.target.value)}
-                  placeholder="如：小明，男，50岁，腰痛，头晕头痛……"
-                  className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2.5 text-sm font-bold text-slate-900"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">现病史与诱因</label>
-                <input
-                  type="text"
-                  value={presentIllness}
-                  onChange={(e) => setPresentIllness(e.target.value)}
-                  placeholder="如：近期劳累后发作，头部昏沉..."
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">寒热</label>
-                <input
-                  type="text"
-                  value={coldHeat}
-                  onChange={(e) => setColdHeat(e.target.value)}
-                  placeholder="如：畏寒肢冷"
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">汗出</label>
-                <input
-                  type="text"
-                  value={sweat}
-                  onChange={(e) => setSweat(e.target.value)}
-                  placeholder="如：活动后微汗"
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">饮食口味</label>
-                <input
-                  type="text"
-                  value={dietDigest}
-                  onChange={(e) => setDietDigest(e.target.value)}
-                  placeholder="如：纳呆腹胀"
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">睡眠二便</label>
-                <input
-                  type="text"
-                  value={sleep}
-                  onChange={(e) => setSleep(e.target.value)}
-                  placeholder="如：眠可，大便调"
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-
-            {/* 问诊下方自定义内容 */}
-            <div className="pt-2 border-t border-slate-200/60">
-              <label className="block text-xs font-semibold text-emerald-900 mb-1">+ 自定义问诊补充内容</label>
-              <input
-                type="text"
-                value={wenZhenCustom}
-                onChange={(e) => setWenZhenCustom(e.target.value)}
-                placeholder="可在此输入其他问诊细节（如：既往病史、家族史、情志因素等）..."
-                className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 text-sm text-slate-900"
-              />
-            </div>
-          </div>
-
-          {/* 4. 切诊 */}
-          <div className="space-y-4 bg-slate-50/70 p-4 rounded-xl border border-slate-100">
-            <h4 className="text-xs font-bold text-emerald-800 uppercase tracking-wider">四、切诊 (Palpation - 脉诊与体查)</h4>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">脉象 (Pulse)</label>
-                <input
-                  type="text"
-                  value={pulse}
-                  onChange={(e) => setPulse(e.target.value)}
-                  placeholder="如：脉沉细弦"
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-medium text-emerald-900"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">腹诊/局部压痛</label>
-                <input
-                  type="text"
-                  value={abdomen}
-                  onChange={(e) => setAbdomen(e.target.value)}
-                  placeholder="如：腰肌局部压痛"
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-
-            {/* 切诊下方自定义内容 */}
-            <div className="pt-2 border-t border-slate-200/60">
-              <label className="block text-xs font-semibold text-emerald-900 mb-1">+ 自定义切诊补充内容</label>
-              <input
-                type="text"
-                value={qieZhenCustom}
-                onChange={(e) => setQieZhenCustom(e.target.value)}
-                placeholder="可在此输入其他体查或触诊备注..."
-                className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 text-sm text-slate-900"
-              />
-            </div>
-          </div>
+          {renderImageImporter(examImages, setExamImages, '舌苔照片/患者面象/病情/医院化验单/检查报告图片')}
         </div>
 
-        {/* 诊断与处方模块 (Diagnosis & Prescription) */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
-          <h3 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center space-x-2">
-            <BookOpen className="w-5 h-5 text-emerald-700" />
-            <span>诊断与处方 (Diagnosis & Prescription)</span>
-          </h3>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-emerald-900 mb-1">诊断 (Diagnosis) *</label>
-              <input
-                type="text"
-                value={diagnosis}
-                onChange={(e) => setDiagnosis(e.target.value)}
-                placeholder="如：腰痛病、眩晕"
-                className="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2.5 text-sm font-bold text-emerald-900"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">中医证候 (Syndrome)</label>
-              <input
-                type="text"
-                value={syndrome}
-                onChange={(e) => setSyndrome(e.target.value)}
-                placeholder="如：气虚血瘀兼肝阳上亢证"
-                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-bold text-slate-900"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* 中药处方与拍照插入图片模块 (Prescription & Local Image Attachment) */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+        {/* 3. 处方与医嘱（文字输入 + 导入图片） */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-100 pb-3">
             <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
-              <span className="text-emerald-700">中药处方与诊疗图片本地存储</span>
+              <FileText className="w-5 h-5 text-emerald-700" />
+              <span>处方用药与医嘱文字 + 图片导入</span>
             </h3>
-            <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
-              <span className="text-xs text-slate-500 shrink-0">快捷加载经典方：</span>
-              <div className="flex flex-wrap gap-1">
-                {formulas.map(f => (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-slate-500 shrink-0">快捷插入经典方：</span>
+              {(() => {
+                const preferred = [
+                  '桂枝汤',
+                  '麻黄汤',
+                  '小柴胡汤',
+                  '大柴胡汤',
+                  '葛根汤',
+                  '白虎汤',
+                  '理中丸',
+                  '苓桂术甘汤',
+                  '四君子汤',
+                  '酸枣仁汤',
+                ];
+                const quickList = preferred
+                  .map((n) => formulas.find((f) => f.name === n))
+                  .filter((f): f is FormulaTemplate => Boolean(f));
+                const list = quickList.length > 0 ? quickList : formulas.slice(0, 10);
+                return list.map((f) => (
                   <button
                     key={f.id}
                     type="button"
-                    onClick={() => handleApplyFormula(f)}
+                    onClick={() => handleInsertFormulaText(f)}
                     className="text-xs bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg font-medium border border-emerald-200 transition"
                   >
                     {f.name}
                   </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">处方名称 (Formula Name)</label>
-              <input
-                type="text"
-                value={formulaName}
-                onChange={(e) => setFormulaName(e.target.value)}
-                placeholder="如：独活寄生汤合天麻钩藤饮加减"
-                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-900"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">剂数</label>
-              <div className="flex items-center space-x-2">
-                <input
-                  type="number"
-                  value={dosesCount}
-                  onChange={(e) => setDosesCount(parseInt(e.target.value) || 1)}
-                  min={1}
-                  max={30}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-900 text-center"
-                />
-                <span className="text-sm text-slate-600">剂</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-slate-700 uppercase">药味与克数清单 ({herbs.length} 味)</label>
+                ));
+              })()}
               <button
                 type="button"
-                onClick={handleAddHerb}
-                className="text-xs bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-1.5 rounded-lg font-medium flex items-center space-x-1 transition shadow-sm"
+                onClick={() => setIsFormulaPickerOpen(true)}
+                className="text-xs bg-amber-50 hover:bg-amber-100 text-amber-800 px-2.5 py-1 rounded-lg font-semibold border border-amber-300 transition"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>添加药材</span>
+                全部经方库 ({formulas.length})
               </button>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {herbs.map((herb, idx) => (
-                <div key={idx} className="flex items-center space-x-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                  <span className="text-xs font-bold text-slate-400 w-5 shrink-0">{idx + 1}.</span>
-                  <input
-                    type="text"
-                    value={herb.name}
-                    onChange={(e) => handleHerbChange(idx, 'name', e.target.value)}
-                    placeholder="药名 (如: 党参)"
-                    className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-medium"
-                  />
-                  <input
-                    type="text"
-                    value={herb.dosage}
-                    onChange={(e) => handleHerbChange(idx, 'dosage', e.target.value)}
-                    placeholder="剂量 (如: 15g)"
-                    className="w-16 sm:w-20 shrink-0 bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-xs sm:text-sm font-medium text-center"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveHerb(idx)}
-                    className="text-slate-400 hover:text-red-600 p-1.5 rounded transition shrink-0"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
           </div>
 
-          {/* Local Image Attachment / Camera Snapshot Section */}
-          <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <ImageIcon className="w-5 h-5 text-emerald-700" />
-                <h4 className="font-bold text-slate-800 text-sm">诊疗过程图片本地存储（舌苔照片、医院检查单等）</h4>
-              </div>
-              <label className="cursor-pointer bg-emerald-700 hover:bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-bold transition flex items-center space-x-1.5 shadow-sm">
-                <Camera className="w-4 h-4" />
-                <span>拍照 / 导入电脑手机图片</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  multiple
-                  onChange={handleImageUpload}
-                  className="hidden"
-                />
-              </label>
-            </div>
-            <p className="text-xs text-slate-500">
-              舌苔照片与检查单将自动转换为安全格式并**100%本地存储在您的设备中**，支持随时查看与多格式导出。
-            </p>
+          <textarea
+            value={prescriptionText}
+            onChange={(e) => setPrescriptionText(e.target.value)}
+            placeholder="请自由输入方剂名称、中药组成克数、剂数、煎服法、医嘱或随访备注..."
+            rows={5}
+            className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 leading-relaxed"
+          />
 
-            {images.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-                {images.map((img, idx) => (
-                  <div key={idx} className="relative group rounded-xl overflow-hidden border border-slate-200 bg-white shadow-xs aspect-square">
-                    <img src={img} alt={`诊疗图片 ${idx + 1}`} className="w-full h-full object-cover" />
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveImage(idx)}
-                      className="absolute top-2 right-2 bg-red-600 hover:bg-red-700 text-white p-1 rounded-full shadow transition opacity-80 group-hover:opacity-100"
-                      title="删除此图片"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">煎服法</label>
-              <input
-                type="text"
-                value={usage}
-                onChange={(e) => setUsage(e.target.value)}
-                placeholder="如：水煎服，每日一剂，早晚温服。"
-                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">医嘱与起居护理</label>
-              <input
-                type="text"
-                value={advice}
-                onChange={(e) => setAdvice(e.target.value)}
-                placeholder="如：忌食生冷油腻，调畅情志。"
-                className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          {/* 处方下方自定义自由补充区域 */}
-          <div className="pt-4 border-t border-slate-200">
-            <label className="block text-xs font-semibold text-emerald-900 mb-1.5">+ 医生自定义自由补充内容与随记</label>
-            <textarea
-              value={customContent}
-              onChange={(e) => setCustomContent(e.target.value)}
-              placeholder="可在此处自由书写其他自定义医案内容、随访记录或特殊嘱托..."
-              className="w-full h-24 bg-slate-50 border border-emerald-300 rounded-xl p-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            />
-          </div>
+          {renderImageImporter(
+            prescriptionImages,
+            setPrescriptionImages,
+            '手写处方笺 / 药方拍照图片'
+          )}
         </div>
 
-        {/* Submit Bar */}
+        {/* 5. Submit Bar */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-3 pt-2 pb-28 md:pb-12">
           <button
             type="button"
@@ -799,6 +643,77 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
             onAddPatient?.(newPatient);
             setPatientId(newPatient.id);
             setIsQuickAddPatientOpen(false);
+          }}
+        />
+      )}
+
+      {/* High-res Image Preview Lightbox Modal */}
+      {previewModalImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 select-none"
+          onClick={() => setPreviewModalImage(null)}
+        >
+          <div
+            className="relative max-w-4xl max-h-[92vh] flex flex-col items-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setPreviewModalImage(null)}
+              className="absolute -top-11 right-0 sm:-right-4 bg-white/20 hover:bg-white/40 text-white p-2 rounded-full backdrop-blur-md transition shadow"
+              title="关闭预览"
+              aria-label="关闭预览"
+            >
+              <X className="w-5 h-5 sm:w-6 sm:h-6" />
+            </button>
+            <img
+              src={previewModalImage}
+              alt="放大查看病历图片"
+              className="max-w-full max-h-[82vh] rounded-2xl object-contain shadow-2xl border border-white/20"
+            />
+            <div className="mt-3 flex items-center space-x-3 text-xs text-slate-300">
+              <span>点击空白处关闭</span>
+              <span>•</span>
+              <a
+                href={previewModalImage}
+                target="_blank"
+                rel="noreferrer"
+                download="沐源医话_诊疗高清图片.jpg"
+                className="text-amber-300 hover:text-amber-200 underline font-medium"
+              >
+                保存原图 / 新窗口查看
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Image Confirmation Modal */}
+      <ConfirmModal
+        isOpen={Boolean(pendingImageDelete)}
+        title="确认删除图片"
+        previewImage={pendingImageDelete?.imgSrc}
+        message="确认从当前看诊记录中移除这张图片吗？移除后需重新上传才能恢复。"
+        confirmText="确认删除"
+        onCancel={() => setPendingImageDelete(null)}
+        onConfirm={() => {
+          if (pendingImageDelete) {
+            handleRemoveSectionImage(pendingImageDelete.index, pendingImageDelete.setter);
+            if (previewModalImage === pendingImageDelete.imgSrc) {
+              setPreviewModalImage(null);
+            }
+          }
+          setPendingImageDelete(null);
+        }}
+      />
+
+      {isFormulaPickerOpen && (
+        <FormulaLibraryModal
+          formulas={formulas}
+          onClose={() => setIsFormulaPickerOpen(false)}
+          onSelectFormula={(formula) => {
+            handleInsertFormulaText(formula);
+            setIsFormulaPickerOpen(false);
           }}
         />
       )}

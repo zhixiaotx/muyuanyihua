@@ -5,7 +5,6 @@ import {
   Monitor,
   Globe,
   Shield,
-  WifiOff,
   BookOpen,
   Search,
   Camera,
@@ -14,22 +13,30 @@ import {
   Printer,
   CheckCircle2,
   AlertTriangle,
+  Cloud,
+  FileText,
+  HelpCircle,
+  Server,
+  Layers,
 } from 'lucide-react';
+import appLogo from '../assets/images/muyuan_app_logo_1797516256213.jpg';
 
 interface DeploymentGuideModalProps {
   onClose: () => void;
 }
 
-type GuideTab = 'manual' | 'web' | 'windows' | 'android';
+type GuideTab = 'manual' | 'cloudsync' | 'web' | 'windows' | 'android' | 'troubleshooting';
 
 export const DeploymentGuideModal: React.FC<DeploymentGuideModalProps> = ({ onClose }) => {
   const [activeTab, setActiveTab] = useState<GuideTab>('manual');
 
   const tabs: { id: GuideTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'manual', label: '软件操作说明书', icon: <BookOpen className="w-4 h-4" /> },
-    { id: 'web', label: 'Web 网页端', icon: <Globe className="w-4 h-4" /> },
+    { id: 'manual', label: '临床操作手册', icon: <BookOpen className="w-4 h-4" /> },
+    { id: 'cloudsync', label: 'WebDAV 云同步配置', icon: <Cloud className="w-4 h-4" /> },
+    { id: 'web', label: '全平台部署指南', icon: <Globe className="w-4 h-4" /> },
     { id: 'windows', label: 'Windows 电脑端', icon: <Monitor className="w-4 h-4" /> },
     { id: 'android', label: 'Android 安卓端', icon: <Smartphone className="w-4 h-4" /> },
+    { id: 'troubleshooting', label: '遇坑排错手册', icon: <AlertTriangle className="w-4 h-4" /> },
   ];
 
   return (
@@ -38,10 +45,15 @@ export const DeploymentGuideModal: React.FC<DeploymentGuideModalProps> = ({ onCl
         {/* Header */}
         <div className="bg-emerald-900 text-white px-5 sm:px-6 py-4 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center space-x-2.5 min-w-0">
-            <BookOpen className="w-5 h-5 text-amber-300 shrink-0" />
+            <img
+              src={appLogo}
+              alt="沐源医话应用图标"
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded-lg object-cover border border-amber-300/40 shrink-0"
+            />
             <div className="min-w-0">
-              <h3 className="text-base sm:text-lg font-bold truncate">沐源医话 · 软件使用说明书（Win / Android / Web）</h3>
-              <p className="text-[11px] text-emerald-300 hidden sm:block">全端操作指南 · 离线存储安全说明 · 多平台部署安装手册</p>
+              <h3 className="text-base sm:text-lg font-bold truncate">沐源医话 · 全端官方使用说明书与部署白皮书</h3>
+              <p className="text-[11px] text-emerald-300 hidden sm:block">小白保姆级指南 · 坚果云 WebDAV 同步 · 八大格式含图导出 · 多平台零报错部署</p>
             </div>
           </div>
           <button
@@ -73,65 +85,85 @@ export const DeploymentGuideModal: React.FC<DeploymentGuideModalProps> = ({ onCl
 
         {/* Content */}
         <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5 text-sm text-slate-700 bg-slate-50">
-          {/* Privacy Banner (Always visible) */}
-          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-1.5">
+          {/* Privacy & Download Banner (Always visible) */}
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2">
             <div className="flex items-center space-x-2 text-emerald-900 font-bold text-sm sm:text-base">
               <Shield className="w-5 h-5 text-emerald-700 shrink-0" />
-              <span>本地私密存储原则（100% 离线可用）</span>
+              <span>100% 本地私密存储原则（离线可用 · 杜绝泄密）</span>
             </div>
             <p className="text-xs text-emerald-800 leading-relaxed">
-              <strong>沐源医话</strong>采用纯前端本地持久化架构，您的所有患者档案、望闻问切记录、处方及<strong>舌苔照片/医院检查单</strong>均只保存在当前设备的本地存储中，绝不上传至第三方云端服务器。<strong>断网环境同样毫秒级流畅使用</strong>。
+              <strong>沐源医话</strong>采用纯前端本地持久化架构，所有患者档案、望闻问切记录、处方及<strong>舌苔照片/医院检查单</strong>均直接存入当前设备的 IndexedDB 数据库中，绝不上传至任何公开第三方服务器。<strong>即使断网也能毫秒级顺畅开方</strong>。
             </p>
+            <div className="pt-2 flex flex-wrap items-center gap-2 border-t border-emerald-200/80">
+              <span className="text-xs text-emerald-900 font-bold">官方操作手册独立文档：</span>
+              <a
+                href="./沐源医话操作手册说明书.html"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center space-x-1 px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-900 text-xs rounded-lg border border-emerald-300 font-medium transition shadow-xs"
+              >
+                <FileText className="w-3.5 h-3.5 text-emerald-700" />
+                <span>🌐 打开离线网页版 (.html)</span>
+              </a>
+              <a
+                href="./沐源医话操作手册说明书.pdf"
+                download="沐源医话操作手册说明书.pdf"
+                className="inline-flex items-center space-x-1 px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white text-xs rounded-lg font-medium transition shadow-xs"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                <span>📑 下载官方 PDF 说明书 (.pdf)</span>
+              </a>
+            </div>
           </div>
 
-          {/* TAB 1: 软件核心操作说明书 */}
+          {/* TAB 1: 临床操作手册 */}
           {activeTab === 'manual' && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-2.5">
                   <div className="flex items-center space-x-2 text-emerald-900 font-bold">
                     <Search className="w-5 h-5 text-emerald-700 shrink-0" />
-                    <h4>第一步：极速检索与一键建档</h4>
+                    <h4>第一步：秒级检索与微信风名录</h4>
                   </div>
                   <ul className="text-xs text-slate-600 space-y-1.5 list-disc pl-4 leading-relaxed">
-                    <li><strong>老患者秒查</strong>：首页搜索框输入姓名、拼音首字母（如 <code className="bg-slate-100 px-1 rounded">zsf</code>）、手机号或病症标签即可实时筛选。</li>
-                    <li><strong>手机直达搜索</strong>：手机端点击底部导航栏最左侧 <strong>“检索档案”</strong>，自动回到首页并定位聚焦搜索输入框。</li>
-                    <li><strong>新患者建档</strong>：输入新姓名未命中时，直接点击 <strong>“+ 新建并立即开诊”</strong> 即可完成建档并跳转开方页。</li>
+                    <li><strong>老患者秒查</strong>：首页顶栏输入姓名、拼音首字母（如 <code className="bg-slate-100 px-1 rounded">zs</code> 查张三）、手机号或病症标签秒级响应。</li>
+                    <li><strong>微信通讯录极简卡片</strong>：首页卡片仅呈现头像与姓名，点击直达患者历史医案时间轴。</li>
+                    <li><strong>手机一键回顶搜索</strong>：移动端点击底部 <strong>“检索档案”</strong>，自动回到首页并聚焦搜索框。</li>
                   </ul>
                 </div>
 
                 <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-2.5">
                   <div className="flex items-center space-x-2 text-emerald-900 font-bold">
                     <Stethoscope className="w-5 h-5 text-emerald-700 shrink-0" />
-                    <h4>第二步：四诊结构化与自定义录入</h4>
+                    <h4>第二步：三段式开方与随手建档</h4>
                   </div>
                   <ul className="text-xs text-slate-600 space-y-1.5 list-disc pl-4 leading-relaxed">
-                    <li><strong>望闻问切四诊</strong>：内置面色、舌质、舌苔、脉象等结构化字段，勾选或键入即可。</li>
-                    <li><strong>模块自由扩展</strong>：望诊、闻诊、问诊、切诊及处方区下方均设有 <strong>“自定义补充内容”</strong> 输入框，可自由补充任何个性化临床体征与随记。</li>
-                    <li><strong>经典方剂加减</strong>：点击右上角或底部 <strong>“经典方剂”</strong> 可随时查阅名方组成并快速拟方加减克数。</li>
+                    <li><strong>随手建档不丢草稿</strong>：看诊写到一半发现未建档，在患者栏右侧直接点击 <strong>“+ 添加患者”</strong>，建档后自动回填，<strong>此前录入的四诊草稿 100% 完好保留</strong>！</li>
+                    <li><strong>三大板块录入</strong>：四诊与病情、诊断与检查单、理法方药与调护医嘱分项清晰。</li>
+                    <li><strong>经典方剂库加减</strong>：点击右上角或底部的 <strong>“经典方剂”</strong>，一键查阅伤寒金匮名方剂量配伍并带入处方。</li>
                   </ul>
                 </div>
 
                 <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-2.5">
                   <div className="flex items-center space-x-2 text-emerald-900 font-bold">
                     <Camera className="w-5 h-5 text-emerald-700 shrink-0" />
-                    <h4>第三步：舌苔照与检查单本地留存</h4>
+                    <h4>第三步：舌苔照片现场拍摄与智能防爆库</h4>
                   </div>
                   <ul className="text-xs text-slate-600 space-y-1.5 list-disc pl-4 leading-relaxed">
-                    <li><strong>现场拍照 / 本地导入</strong>：在看诊表单底部图片区，手机点击可直接调起后置摄像头现场拍摄患者舌象、脉案或化验单；电脑端可直接选择本地文件夹图片批量导入。</li>
-                    <li><strong>历史高清回溯</strong>：在“历史医案”时间轴中，点击任意照片缩略图即可高清放大查看；点击 <strong>“修改此医案”</strong> 可随时补录或调整历史内容。</li>
+                    <li><strong>现场连拍 / 相册多选</strong>：点击“拍照 / 导入图片”，手机端自动调起后置摄像头对准患者舌苔直接拍照，电脑端可批量导入照片。</li>
+                    <li><strong>Canvas 智能等比压缩</strong>：自动等比缩放至 1400 像素，在保留细微裂纹与齿痕细节的同时将单张体积压至 150KB，存数千份档案也毫无卡顿。</li>
                   </ul>
                 </div>
 
                 <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-2.5">
                   <div className="flex items-center space-x-2 text-emerald-900 font-bold">
                     <FileDown className="w-5 h-5 text-emerald-700 shrink-0" />
-                    <h4>第四步：8大格式含图导出与跨端恢复</h4>
+                    <h4>第四步：八大格式含图双向导出与恢复</h4>
                   </div>
                   <ul className="text-xs text-slate-600 space-y-1.5 list-disc pl-4 leading-relaxed">
-                    <li><strong>多格式含图导出</strong>：点击 <strong>“数据备份”</strong> 支持导出 <code className="bg-slate-100 px-1 rounded">JSON / DOC / DOCX / XLSX / CSV / MD / TXT / HTML</code> 八大格式，舌苔与检查单图片全程随文档同步导出。</li>
-                    <li><strong>自动精准时间戳</strong>：所有导出文件名自动附带本地年月日时分秒（如 <code className="bg-slate-100 px-1 rounded">2026-12-17 15-55-05</code>），方便诊所按时间归档。</li>
-                    <li><strong>导入与合并/覆盖</strong>：上传任意上述格式文件即可连同图片一并恢复，支持“合并追加”或“覆盖恢复”。</li>
+                    <li><strong>八大格式全覆盖</strong>：支持 <code className="bg-slate-100 px-1 rounded">JSON / DOC / DOCX / XLSX / CSV / MD / TXT / HTML</code>，<strong>舌苔照片与检查单全程随文档导出恢复</strong>。</li>
+                    <li><strong>Excel 3万字分片技术</strong>：彻底突破 Excel 单元格 32,767 字符上限，表格带图无损导入导出。</li>
+                    <li><strong>单患者专属导出</strong>：在患者历史医案右上角可单独导出该患者病历发送微信留档。</li>
                   </ul>
                 </div>
               </div>
@@ -139,50 +171,123 @@ export const DeploymentGuideModal: React.FC<DeploymentGuideModalProps> = ({ onCl
               <div className="bg-white rounded-2xl p-4 border border-slate-200 flex items-start space-x-3">
                 <Printer className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                 <div className="text-xs text-slate-600 leading-relaxed">
-                  <strong className="text-slate-800">临床病历打印技巧：</strong>打开任意患者的“历史医案”弹窗，点击右上角<strong>“打印病历”</strong>即可生成整洁的临床处方笺视图；如需在 Word / WPS 中进一步编辑排版并打印带舌苔照片的病历，推荐导出 <strong>DOCX 文档</strong> 或 <strong>DOC 文档</strong>。
+                  <strong className="text-slate-800">标准 A4 医案打印：</strong>打开患者历史医案，点击右上角<strong>“打印医案”</strong>即可分页输出标准病历处方笺；手机端会自动弹出“打印 / 存为 PDF 助手”，一键将病历存为 PDF 或发送至无线打印机。
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB 2: Web 网页端指南 */}
+          {/* TAB 2: WebDAV 云端同步配置 */}
+          {activeTab === 'cloudsync' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
+                <div className="flex items-center space-x-2 text-slate-900 font-bold text-base">
+                  <Cloud className="w-5 h-5 text-emerald-700" />
+                  <h4>坚果云 (Jianguoyun) WebDAV 超详细配置指南（2 分钟完成）</h4>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  中医师在诊室电脑、出诊手机、家用平板之间切换看诊时，配置 WebDAV 即可实现双向增量加密自动合并：
+                </p>
+
+                <div className="space-y-2.5 text-xs text-slate-700">
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                    <div className="font-bold text-emerald-900">第 1 步：在坚果云后台生成 16 位独立应用密码</div>
+                    <p>1. 电脑打开浏览器登录 <a href="https://www.jianguoyun.com" target="_blank" rel="noreferrer" className="text-emerald-700 underline font-semibold">坚果云官网 (jianguoyun.com)</a>；</p>
+                    <p>2. 点击右上角您的<strong>账号名字</strong> → 选择 <strong>“账户信息”</strong>；</p>
+                    <p>3. 点击左侧导航栏的 <strong>“安全选项”</strong>，页面往下拉找到 <strong>“第三方应用管理”</strong>；</p>
+                    <p>4. 点击 <strong>“添加应用”</strong>，应用名称输入 <code className="bg-white px-1.5 py-0.5 rounded border border-slate-300">沐源医话</code>，点击 <strong>生成密码</strong>；</p>
+                    <p>5. 界面会显示一段 16 位随机专属密码，<strong>点击复制保存</strong>（注意：此密码只显示一次）。</p>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                    <div className="font-bold text-emerald-900">第 2 步：在沐源医话中填写云同步设置</div>
+                    <p>打开软件顶部右上角的 <strong>“云同步”</strong> 弹窗，协议选择 <strong>WebDAV</strong>，按如下内容输入：</p>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      <li><strong>服务器地址</strong>：<code className="bg-white px-1.5 py-0.5 rounded border border-slate-300">https://dav.jianguoyun.com/dav/</code></li>
+                      <li><strong>登录账号</strong>：您的坚果云注册邮箱（如 <code className="text-slate-800">doctor@163.com</code>）</li>
+                      <li><strong>应用密码</strong>：刚才在后台生成的 <strong>16 位专属应用密码</strong>（<strong className="text-red-700">严禁填写网页登录密码！</strong>）</li>
+                      <li><strong>远端保存路径</strong>：<code className="bg-white px-1.5 py-0.5 rounded border border-slate-300">/沐源医话备份/</code></li>
+                      <li><strong>端到端加密密码</strong>：自行设定一个仅您自己知晓的加密主密码（如 <code className="text-slate-800">MyTcmClinic2026!</code>）</li>
+                    </ul>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                    <div className="font-bold text-emerald-900">第 3 步：开启加密并立即同步</div>
+                    <p>勾选 <strong>“开启端到端加密 (AES-256-GCM)”</strong>，点击 <strong>“立即双向同步”</strong>。数据将在离开设备前由前端内存加密后再上传至网盘。</p>
+                    <p>在手机或其他设备上输入完全相同的配置，即可一键将医案和照片全量镜像拉取！</p>
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1 text-xs text-emerald-900">
+                  <div className="font-bold flex items-center space-x-1">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                    <span>时光机快照回滚与防“幽灵复活”机制：</span>
+                  </div>
+                  <p>• <strong>时光机快照</strong>：系统每次同步或导入前自动产生一份快照（最多保留 15 份），误删患者或误覆盖时可随时一键回滚。</p>
+                  <p>• <strong>Tombstone 墓碑记录</strong>：引入分布式删除墓碑算法，在手机删除的患者同步时不会在电脑端再次“复活”。</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: 全平台部署指南 */}
           {activeTab === 'web' && (
             <div className="space-y-4">
               <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
                 <div className="flex items-center space-x-2 text-slate-900 font-bold text-base">
                   <Globe className="w-5 h-5 text-emerald-700" />
-                  <h4>Web 网页端使用与 PWA 离线安装</h4>
-                </div>
-                <ol className="text-xs text-slate-600 space-y-2 list-decimal pl-4 leading-relaxed">
-                  <li><strong>浏览器支持</strong>：全面适配 Chrome、Microsoft Edge、Safari、Firefox、360极速等现代浏览器。</li>
-                  <li><strong>PWA 一键安装为独立应用</strong>：在 Chrome / Edge 地址栏右侧点击 <strong>“安装沐源医话”</strong>（或浏览器菜单 → “应用” → “安装此站点为应用”），即可在桌面生成图标，以无地址栏的原生窗口模式运行。</li>
-                  <li><strong>断网离线使用</strong>：安装或加载一次后，即使拔掉网线或诊所网络中断，本地已存患者档案、历史医案和图片均可正常新建、修改与导出。</li>
-                </ol>
-              </div>
-
-              <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
-                <div className="flex items-center space-x-2 text-slate-900 font-bold text-base">
-                  <WifiOff className="w-5 h-5 text-emerald-700" />
-                  <h4>Web 静态部署说明（相对路径零 404）</h4>
+                  <h4>全平台部署白皮书（相对路径零 404）</h4>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  本项目已配置 <code className="bg-slate-100 px-1.5 py-0.5 rounded">base: './'</code> 相对路径构建，可直接免费部署到以下平台：
+                  本项目核心在 <code className="bg-slate-100 px-1.5 py-0.5 rounded">vite.config.ts</code> 中配置了 <code className="bg-slate-100 px-1.5 py-0.5 rounded font-bold text-emerald-800">base: './'</code> 相对路径，确保在二级目录或任意平台上线绝无静态资源 404 白屏问题。
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                    <strong className="text-emerald-800">GitHub Pages（gh-pages 分支）</strong>
-                    <p className="text-slate-500 mt-1">推送代码后自动打包 <code className="text-slate-700">dist/</code> 至 <code className="text-slate-700">gh-pages</code> 分支即可访问。</p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1.5">
+                    <div className="font-bold text-emerald-800 flex items-center space-x-1">
+                      <Layers className="w-4 h-4 text-emerald-700" />
+                      <span>1. GitHub Pages (gh-pages 分支)</span>
+                    </div>
+                    <p className="text-slate-600 leading-relaxed">
+                      流水线自动打包推送至 <code className="bg-white px-1 rounded">gh-pages</code> 分支。进入仓库 <strong>Settings → Pages</strong>，Source 选择 <strong>Deploy from a branch</strong>，Branch 选择 <strong>gh-pages</strong> 根目录即可。
+                    </p>
                   </div>
-                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                    <strong className="text-emerald-800">Cloudflare / Vercel / Netlify</strong>
-                    <p className="text-slate-500 mt-1">关联仓库，构建命令填 <code className="text-slate-700">npm run build</code>，输出目录填 <code className="text-slate-700">dist</code>。</p>
+
+                  <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1.5">
+                    <div className="font-bold text-emerald-800 flex items-center space-x-1">
+                      <Cloud className="w-4 h-4 text-emerald-700" />
+                      <span>2. Cloudflare Pages (全球加速)</span>
+                    </div>
+                    <p className="text-slate-600 leading-relaxed">
+                      登录 Cloudflare，点击 <strong>Workers & Pages → Create Pages → Connect to Git</strong>，构建命令输入 <code className="bg-white px-1 rounded">npm install --legacy-peer-deps && npm run build</code>，输出目录填 <code className="bg-white px-1 rounded">dist</code>。
+                    </p>
+                  </div>
+
+                  <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1.5">
+                    <div className="font-bold text-emerald-800 flex items-center space-x-1">
+                      <Globe className="w-4 h-4 text-emerald-700" />
+                      <span>3. Vercel & Netlify (10秒上线)</span>
+                    </div>
+                    <p className="text-slate-600 leading-relaxed">
+                      导入 GitHub 仓库，Install Command 填 <code className="bg-white px-1 rounded">npm install --legacy-peer-deps</code>，构建命令保持 <code className="bg-white px-1 rounded">npm run build</code>，输出目录为 <code className="bg-white px-1 rounded">dist</code>，点击 Deploy 即可。
+                    </p>
+                  </div>
+
+                  <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1.5">
+                    <div className="font-bold text-emerald-800 flex items-center space-x-1">
+                      <Server className="w-4 h-4 text-emerald-700" />
+                      <span>4. Linux VPS / Nginx / 虚拟主机</span>
+                    </div>
+                    <p className="text-slate-600 leading-relaxed">
+                      在本地执行 <code className="bg-white px-1 rounded">npm run build</code>，将生成的 <code className="bg-white px-1 rounded">dist/</code> 全部内容通过 FTP 或宝塔上传至网站根目录即可直接运行。
+                    </p>
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB 3: Windows 电脑端指南 */}
+          {/* TAB 4: Windows 电脑端 */}
           {activeTab === 'windows' && (
             <div className="space-y-4">
               <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
@@ -198,19 +303,19 @@ export const DeploymentGuideModal: React.FC<DeploymentGuideModalProps> = ({ onCl
                     </div>
                     <p>1. 使用 Windows 自带 Edge 或 Chrome 浏览器打开本系统网址。</p>
                     <p>2. 点击地址栏最右侧的 <strong>“应用可用 / 安装”</strong> 图标，或右上角菜单 <code className="bg-white px-1 rounded">···</code> → <strong>应用</strong> → <strong>将此站点安装为应用</strong>。</p>
-                    <p>3. 勾选“创建桌面快捷方式”，以后直接双击桌面“沐源医话”图标即可像普通软件一样打开，大屏双栏展示四诊与处方，支持 <code className="bg-white px-1 rounded">Ctrl + P</code> 直接打印。</p>
+                    <p>3. 勾选“创建桌面快捷方式”，以后直接双击桌面“沐源医话”图标即可独立运行，支持 <code className="bg-white px-1 rounded">Ctrl + P</code> 直接打印。</p>
                   </div>
 
                   <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
                     <div className="font-bold text-slate-900">方式二：GitHub Releases 便携版压缩包（x32 / x64）</div>
-                    <p>1. 前往仓库 <strong>Releases</strong> 页面下载对应系统位数的压缩包：<code className="bg-white px-1 rounded">tcm-ehr-windows-x64-portable.zip</code>（64位）或 <code className="bg-white px-1 rounded">tcm-ehr-windows-x32-portable.zip</code>（32位）。</p>
-                    <p>2. 解压至任意文件夹或 U 盘，在解压目录中运行轻量本地静态服务（如 <code className="bg-white px-1 rounded">npx serve .</code> 或配置任意本地 Web 容器）打开，即可在完全无外网的诊室电脑中独立运行。</p>
+                    <p>1. 前往仓库 <strong>Releases</strong> 页面下载对应系统位数的压缩包：<code className="bg-white px-1 rounded">muyuan-yihua-v1.0.x-windows-x64-portable.zip</code>（64位）或 <code className="bg-white px-1 rounded">muyuan-yihua-v1.0.x-windows-x32-portable.zip</code>（32位）。</p>
+                    <p>2. 解压至任意文件夹或 U 盘，包内自带专属图标与 <code className="bg-white px-1 rounded">启动沐源医话.bat</code>，双击即可在完全断网的诊室电脑中独立运行。</p>
                   </div>
 
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start space-x-2 text-amber-900">
                     <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                     <div>
-                      <strong>Windows 端数据防丢失提醒：</strong>切勿随意使用“清理浏览器缓存/隐私清理工具”勾选清空站点数据；建议每周或每天下班前点击顶部 <strong>“数据备份”</strong> 导出一次 <strong>JSON 备份</strong> 或 <strong>DOCX / XLSX 含图文档</strong> 存入 D 盘或 U 盘。
+                      <strong>Windows 端数据防丢失提醒：</strong>切勿随意使用“清理软件”清空浏览器网站数据；建议每周点击 <strong>“数据备份”</strong> 导出一次 <strong>JSON 备份</strong> 存入 D 盘或 U 盘。
                     </div>
                   </div>
                 </div>
@@ -218,7 +323,7 @@ export const DeploymentGuideModal: React.FC<DeploymentGuideModalProps> = ({ onCl
             </div>
           )}
 
-          {/* TAB 4: Android 安卓端指南 */}
+          {/* TAB 5: Android 安卓端 */}
           {activeTab === 'android' && (
             <div className="space-y-4">
               <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
@@ -232,23 +337,60 @@ export const DeploymentGuideModal: React.FC<DeploymentGuideModalProps> = ({ onCl
                       <CheckCircle2 className="w-4 h-4 text-emerald-700" />
                       <span>安装方法：原生 APK 安装包 或 桌面快捷 App</span>
                     </div>
-                    <p>• <strong>原生 APK 安装</strong>：在 GitHub Releases 下载自动构建的 <code className="bg-white px-1 rounded">app-debug.apk</code> 传至手机，允许“安装未知来源应用”后即可安装使用，桌面图标名称为 <strong>沐源医话</strong>。</p>
-                    <p>• <strong>免安装包快捷安装</strong>：使用手机 Chrome / Edge / 夸克等浏览器打开网页，点击菜单 <strong>“添加到主屏幕 / 安装应用”</strong>，即可全屏运行。</p>
+                    <p>• <strong>原生 APK 安装</strong>：在 GitHub Releases 下载自动构建的 <code className="bg-white px-1 rounded">muyuan-yihua-v1.0.x-android.apk</code> 传至手机安装，桌面自动显示翡翠金葫芦原生图标，名称为 <strong>沐源医话</strong>。</p>
+                    <p>• <strong>免安装包快捷安装</strong>：使用手机 Chrome / Safari 浏览器打开网页，点击 <strong>“添加到主屏幕”</strong> 即可全屏运行。</p>
                   </div>
 
                   <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
-                    <div className="font-bold text-slate-900">安卓端单手高效看诊指南</div>
-                    <p>1. <strong>底部常驻导航栏</strong>：手机屏幕最下方固定提供 5 个单手快捷按钮——<strong>检索档案</strong>（直达搜索框）、<strong>新建患者</strong>、<strong>开方看诊</strong>（中心大圆钮）、<strong>经典方剂</strong>、<strong>多端备份</strong>。</p>
-                    <p>2. <strong>纯垂直单页防误滑</strong>：已彻底移除移动端底部横向滑块，小屏手机也不会左右晃动。</p>
-                    <p>3. <strong>现场直拍舌象与检查单</strong>：看诊页点击 <strong>“拍照 / 导入图片”</strong> 会自动调起手机后置摄像头，拍完即存本地，不走公网。</p>
-                    <p>4. <strong>手机与电脑互通医案</strong>：手机拍完舌苔照后，点右下角 <strong>“多端备份”</strong> 导出 <code className="bg-white px-1 rounded">JSON</code> 或 <code className="bg-white px-1 rounded">DOCX / XLSX</code> 文件发到微信/电脑，电脑端导入即可同步显示照片与四诊病历。</p>
+                    <div className="font-bold text-slate-900">安卓端单手高效看诊、原生导出与多端云同步指南</div>
+                    <p>1. <strong>底部常驻五等分网格</strong>：提供 <strong>检索档案</strong>、<strong>新建患者</strong>、<strong>开方看诊</strong>（中心大圆钮）、<strong>经典方剂</strong>、<strong>多端备份</strong>，单手触达。</p>
+                    <p>2. <strong>彻底消除底部横向滑块</strong>：全站锁死水平溢出，小屏手机单指滑动绝不左右晃动。</p>
+                    <p>3. <strong>现场直拍舌象与检查单</strong>：调起手机后置摄像头直接拍照，前端 Canvas 自动等比压缩至 ~150KB 后存入 IndexedDB。</p>
+                    <p>4. <strong>安卓 APK 原生八大格式导出</strong>：在 APK 内导出时自动写入手机 <code className="bg-white px-1 rounded">文档 (Documents) / 沐源医话/</code>，并自动调起系统分享菜单发送至微信或 WPS。</p>
+                    <p>5. <strong>WebDAV / S3 云端自动同步</strong>：在手机端输入与电脑端相同的 WebDAV 配置，出诊期间随时双向同步最新医案。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 6: 遇坑排错手册 */}
+          {activeTab === 'troubleshooting' && (
+            <div className="space-y-4">
+              <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
+                <div className="flex items-center space-x-2 text-slate-900 font-bold text-base">
+                  <AlertTriangle className="w-5 h-5 text-amber-600" />
+                  <h4>开发与部署遇坑避坑指南 (Troubleshooting)</h4>
+                </div>
+                <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                    <strong className="text-slate-900">1. 子目录或 GitHub Pages 部署 404 白屏</strong>
+                    <p>解法：必须在 <code className="bg-white px-1 rounded">vite.config.ts</code> 配置 <code className="bg-white px-1 rounded">base: './'</code> 相对路径，绝不能使用默认绝对路径 <code className="bg-white px-1 rounded">/</code>。</p>
                   </div>
 
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start space-x-2 text-amber-900">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <div>
-                      <strong>换手机或卸载前必看：</strong>由于数据存储在手机本地沙盒中，<strong>卸载 APK 或清除浏览器数据会清空本地医案</strong>！更换新手机前请先点击底部 <strong>“多端备份” → “JSON 备份”</strong> 导出完整含图档案，并在新手机上通过“解析并导入”一键还原。
-                    </div>
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                    <strong className="text-slate-900">2. 坚果云 WebDAV 报 401 Unauthorized 权限错误</strong>
+                    <p>解法：切勿填写坚果云网站登录密码！必须在坚果云网页版“安全选项”中生成专门的 16 位第三方应用密码。</p>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                    <strong className="text-slate-900">3. 手机拍照撑爆浏览器存储 (QuotaExceededError)</strong>
+                    <p>解法：在前端利用 Canvas 进行等比压缩（最长边 1400px，JPEG 0.82 质量），单张体积从 10MB 降至 150KB，既清晰又防爆库。</p>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                    <strong className="text-slate-900">4. Excel (.xlsx) 导出包含 Base64 图片时报错崩溃</strong>
+                    <p>解法：Excel 单元格最多支持 32,767 字符，系统内置 30,000 字符切片分表算法并在导入时无损重组还原。</p>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                    <strong className="text-slate-900">5. 导出文件名在 Windows 电脑提示无效文件名</strong>
+                    <p>解法：文件名禁止包含英文冒号 <code className="bg-white px-1 rounded">:</code>，系统已自动格式化为合规的 <code className="bg-white px-1 rounded">2026-12-17 15-55-00</code> 格式。</p>
+                  </div>
+
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                    <strong className="text-slate-900">6. 移动端底部横向晃动或右侧原生粗滑块影响视觉</strong>
+                    <p>解法：全局配置 <code className="bg-white px-1 rounded">overflow-x: hidden !important</code> 与 <code className="bg-white px-1 rounded">scrollbar-width: none !important</code>，彻底隐藏所有滑块。</p>
                   </div>
                 </div>
               </div>
