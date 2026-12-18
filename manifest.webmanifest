@@ -1,0 +1,25 @@
+{
+  "name": "沐源医话 - 智能中医电子医案系统",
+  "short_name": "沐源医话",
+  "description": "专为中医师打造的极速检索与结构化医案管理系统，支持四诊图文记录、离线本地存储与多格式含图导入导出。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#064e3b",
+  "background_color": "#f1f5f9",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

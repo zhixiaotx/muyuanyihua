@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>沐源医话 - 智能中医电子医案系统操作手册与小白使用说明书</title>
+  <style>
+    :root {
+      --primary: #065f46;
+      --primary-light: #059669;
+      --primary-bg: #ecfdf5;
+      --accent: #d97706;
+      --text: #1e293b;
+      --text-muted: #64748b;
+      --border: #e2e8f0;
+      --bg: #f8fafc;
+      --card-bg: #ffffff;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      line-height: 1.7;
+      color: var(--text);
+      background-color: var(--bg);
+      padding: 2.5rem 1rem;
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      background: var(--card-bg);
+      padding: 3rem 2.5rem;
+      border-radius: 16px;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.02);
+      border: 1px solid var(--border);
+    }
+    header {
+      border-bottom: 2px solid var(--primary-light);
+      padding-bottom: 1.5rem;
+      margin-bottom: 2rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    .header-title h1 {
+      font-size: 2.2rem;
+      color: var(--primary);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      margin-bottom: 0.5rem;
+    }
+    .header-title p {
+      color: var(--text-muted);
+      font-size: 1.05rem;
+    }
+    .header-actions {
+      display: flex;
+      gap: 0.75rem;
+      align-items: center;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      background: var(--primary);
+      color: #ffffff;
+      padding: 0.6rem 1.2rem;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.95rem;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      box-shadow: 0 2px 4px rgba(6, 95, 70, 0.2);
+      transition: all 0.2s;
+    }
+    .btn:hover {
+      background: var(--primary-light);
+      transform: translateY(-1px);
+    }
+    .btn-secondary {
+      background: #ffffff;
+      color: var(--primary);
+      border: 1.5px solid var(--primary);
+      box-shadow: none;
+    }
+    .btn-secondary:hover {
+      background: var(--primary-bg);
+    }
+    .badge {
+      display: inline-block;
+      background: var(--primary-bg);
+      color: var(--primary);
+      font-size: 0.85rem;
+      font-weight: 700;
+      padding: 0.25rem 0.75rem;
+      border-radius: 9999px;
+      border: 1px solid #a7f3d0;
+      margin-bottom: 1rem;
+    }
+    h2 {
+      font-size: 1.5rem;
+      color: var(--primary);
+      margin-top: 2.5rem;
+      margin-bottom: 1rem;
+      padding-bottom: 0.5rem;
+      border-bottom: 1.5px solid #d1fae5;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    h3 {
+      font-size: 1.2rem;
+      color: #0f172a;
+      margin-top: 1.5rem;
+      margin-bottom: 0.75rem;
+      font-weight: 700;
+    }
+    h4 {
+      font-size: 1.05rem;
+      color: #334155;
+      margin-top: 1.25rem;
+      margin-bottom: 0.5rem;
+    }
+    p, li {
+      font-size: 1rem;
+      color: #334155;
+      margin-bottom: 0.85rem;
+    }
+    ul, ol {
+      padding-left: 1.5rem;
+      margin-bottom: 1rem;
+    }
+    li {
+      margin-bottom: 0.4rem;
+    }
+    blockquote {
+      background: var(--primary-bg);
+      border-left: 4px solid var(--primary);
+      padding: 1rem 1.25rem;
+      border-radius: 0 8px 8px 0;
+      margin: 1.5rem 0;
+      color: #064e3b;
+    }
+    blockquote p:last-child {
+      margin-bottom: 0;
+    }
+    .card {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem;
+      margin: 1.25rem 0;
+    }
+    .card-warning {
+      background: #fffbeb;
+      border-color: #fde68a;
+      border-left: 4px solid #f59e0b;
+    }
+    .card-info {
+      background: #eff6ff;
+      border-color: #bfdbfe;
+      border-left: 4px solid #3b82f6;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1.5rem 0;
+      font-size: 0.95rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.75rem 1rem;
+      text-align: left;
+    }
+    th {
+      background: #f1f5f9;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    tr:nth-child(even) td {
+      background: #f8fafc;
+    }
+    code {
+      background: #f1f5f9;
+      color: #b91c1c;
+      padding: 0.15rem 0.4rem;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.9em;
+    }
+    pre {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 1.25rem;
+      border-radius: 8px;
+      overflow-x: auto;
+      margin: 1rem 0;
+      font-size: 0.9rem;
+      line-height: 1.6;
+    }
+    pre code {
+      background: transparent;
+      color: inherit;
+      padding: 0;
+    }
+    .step-box {
+      display: flex;
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+    }
+    .step-num {
+      width: 32px;
+      height: 32px;
+      background: var(--primary);
+      color: #ffffff;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+      flex-shrink: 0;
+      font-size: 0.9rem;
+    }
+    .step-content {
+      flex: 1;
+    }
+    @media (max-width: 640px) {
+      body { padding: 1rem 0.5rem; }
+      .container { padding: 1.5rem 1rem; border-radius: 8px; }
+      .header-title h1 { font-size: 1.6rem; }
+      .header-actions { width: 100%; justify-content: stretch; }
+      .btn { flex: 1; justify-content: center; }
+    }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .container { border: none; box-shadow: none; padding: 0; max-width: 100%; }
+      .header-actions { display: none !important; }
+      h2 { page-break-after: avoid; }
+      table, pre, .card { page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="header-title">
+        <span class="badge">🌿 沐源医话 · 全端通用保姆级教程</span>
+        <h1>沐源医话 操作手册与小白说明书</h1>
+        <p>智能中医电子医案系统 · Web端 / 安卓原生端 / Windows电脑端 全场景指南</p>
+      </div>
+      <div class="header-actions">
+        <button class="btn" onclick="window.print()">🖨️ 打印 / 存为 PDF</button>
+      </div>
+    </header>
+
+    <blockquote>
+      <strong>系统核心定位：</strong>专为中医师量身打造的极速检索与结构化医案管理系统。支持 Web 网页端、Windows 电脑端（x32/x64 便携版）、Android 安卓原生客户端（APK）。实现 <strong>100% 本地私密存储（含舌苔与检查单高清图片）</strong>、<strong>八大格式（含图）双向导入导出</strong>、<strong>WebDAV / S3 云端加密同步</strong> 与 <strong>全篇 A4 医案分页打印</strong>。
+    </blockquote>
+
+    <h2>一、系统核心特色</h2>
+    <div class="card card-info">
+      <ul>
+        <li><strong>极速秒级检索：</strong>输入姓名、拼音首字母（如“张仲景”输入 <code>zzj</code>）、手机号或标签（如“失眠”、“高血压”），毫秒级调出患者既往所有就诊历史。</li>
+        <li><strong>极简三大板块图文录入：</strong>工作台化繁为简为“患者与就诊信息”“诊疗记录+图片导入”“处方用药与医嘱文字 + 图片导入”三大板块，高效直观不繁琐。</li>
+        <li><strong>随手新增患者不丢稿：</strong>看诊途中点击“添加患者”直接建档，此前输入的诊疗文字与图片草稿 <strong>100% 完好保留</strong>。</li>
+        <li><strong>安全防误删与点击放大：</strong>删除患者、医案、图片或快照均弹出安全确认弹窗；点击任意舌苔/化验单/处方照片即可全屏灯箱放大。</li>
+        <li><strong>262 首伤寒金匮名方库：</strong>内置清洗去重后的《伤寒论》《金匮要略》全部 257 首经方与临床名方，手机端/电脑端均支持折行筛选与一键插入。</li>
+        <li><strong>八大格式与端到端加密同步：</strong>支持 JSON、DOCX、DOC、XLSX、CSV、MD、TXT、HTML 按三大板块无损双向导入导出，以及 WebDAV / S3 加密云同步。</li>
+      </ul>
+    </div>
+
+    <h2>二、全平台快速安装与使用</h2>
+    <h3>1. Web 网页端与 PWA 离线运行</h3>
+    <p>使用现代浏览器（Chrome、Edge、Safari 等）打开系统网址。点击浏览器地址栏右侧的“安装应用”或在 iPhone Safari 底部分享中选择“添加到主屏幕”，即可生成带翡翠葫芦图标的独立桌面窗口，支持完全断网离线使用。</p>
+
+    <h3>2. Windows 电脑端（Win10 / Win11 / x32 & x64）</h3>
+    <ul>
+      <li>前往 GitHub Releases 页面，下载 <code>muyuan-yihua-v1.0.x-windows-x64-portable.zip</code>（或 32位版）；</li>
+      <li>解压至本地磁盘（如 <code>D:\沐源医话\</code>）或随身 U 盘；</li>
+      <li>双击 <code>启动沐源医话.bat</code> 即可秒级拉起本地运行环境；</li>
+      <li>在软件内按下 <code>Ctrl + P</code> 即可调用诊室打印机打印标准 A4 医案。</li>
+    </ul>
+
+    <h3>3. Android 安卓端（手机 / 平板）</h3>
+    <ul>
+      <li>在 Releases 下载 <code>muyuan-yihua-v1.0.x-android.apk</code> 安装到手机；</li>
+      <li>应用自动集成深绿金边葫芦桌面图标；</li>
+      <li>底部常驻五等分网格导航，中心“开方看诊”大圆钮微微浮起，单手拇指即可顺畅完成看诊记录。</li>
+    </ul>
+
+    <h2>三、日常临床看诊全流程指南</h2>
+    <div class="step-box">
+      <div class="step-num">1</div>
+      <div class="step-content">
+        <h4>首页检索患者</h4>
+        <p>在首页输入患者姓名或拼音缩写，点击进入该患者专属的历史医案时间轴，随时比对历次舌象与处方变化。</p>
+      </div>
+    </div>
+
+    <div class="step-box">
+      <div class="step-num">2</div>
+      <div class="step-content">
+        <h4>新建患者建档</h4>
+        <p>点击“新建患者”，登记姓名、性别、年龄、手机号、临床标签、过敏史与常住地址，生成永久档案。</p>
+      </div>
+    </div>
+
+    <div class="step-box">
+      <div class="step-num">3</div>
+      <div class="step-content">
+        <h4>开方看诊（极简三大板块图文工作台）</h4>
+        <p>点击底部“开方看诊”进入核心三大板块：</p>
+        <ul>
+          <li><strong>板块一（患者与就诊信息）：</strong>选择或随时点击“添加患者”新建档案，设定就诊时间与初诊/复诊类型；点击顶部 <strong>“✨ 填入样例”</strong> 可依次切换 3 组经典经方临床医案，无冗余固定套话；</li>
+          <li><strong>板块二（诊疗记录+图片导入）：</strong>自由书写四诊病情与辨证要点，点击“导入多张图片”或“拍照/连拍上传”收录舌苔照片/患者面象/病情/医院化验单/检查报告图片；</li>
+          <li><strong>板块三（处方用药与医嘱文字 + 图片导入）：</strong>支持快捷插入十大经方或点击“全部经方库 (262)”检索填入，支持手写处方笺/药方拍照图片分区留档。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="step-box">
+      <div class="step-num">4</div>
+      <div class="step-content">
+        <h4>点击放大、安全删除与 A4 医案标准打印</h4>
+        <p>历史医案清晰展示三大板块图文，点击照片可全屏放大，删除任意患者/医案/照片均有二次确认防误删弹窗；点击“打印医案”，电脑端可直接打印纯净三板块内容（无多余前缀序号），手机端弹出“存为 PDF 助手”分享微信或无线打印机。</p>
+      </div>
+    </div>
+
+    <h2>四、舌苔照片与医院检查单管理（100% 本地隐私）</h2>
+    <div class="card">
+      <h4>🔒 绝无泄密风险与智能防爆库压缩：</h4>
+      <p>所有诊疗区照片、检查报告与处方区手写药方照片均按分区直接编码存入本地 IndexedDB 数据库中，<strong>不经过任何第三方外网服务器</strong>。</p>
+      <p>拍摄或批量导入时，内置 Canvas 压缩管线会自动将图片等比压缩至 1400 像素（约 120KB–250KB），在<strong>极度清晰呈现舌苔细微齿痕与裂纹</strong>的同时，保证存储数千份医案依然迅捷轻快。</p>
+    </div>
+
+    <h2>五、数据同步全指南（WebDAV 配置保姆级教程）</h2>
+    <p>为满足中医师在诊室电脑与出诊手机之间协同看诊，系统提供以<strong>坚果云 (Jianguoyun) WebDAV</strong> 为代表的多端云同步能力。</p>
+
+    <div class="card card-warning">
+      <h4>⚠️ 坚果云 WebDAV 超详细配置步骤（2分钟搞定）：</h4>
+      <ol>
+        <li>登录坚果云官网 (jianguoyun.com)，点击右上角账号 -> <strong>账户信息</strong>；</li>
+        <li>点击左侧 <strong>安全选项</strong>，页面下拉至 <strong>第三方应用管理</strong>；</li>
+        <li>点击 <strong>添加应用</strong>，输入应用名称 <code>沐源医话</code>，点击生成密码并<strong>复制显示的16位专属应用密码</strong>；</li>
+        <li>回到沐源医话，点击顶部右上角的 <strong>“云同步”</strong> 按钮，填写如下内容：
+          <ul>
+            <li><strong>服务器地址：</strong><code>https://dav.jianguoyun.com/dav/</code></li>
+            <li><strong>登录账号：</strong>您的坚果云注册邮箱（如 <code>tcm_doctor@163.com</code>）</li>
+            <li><strong>应用密码：</strong>刚才复制的 16 位专属密码（<strong>切勿填写网页登录密码！</strong>）</li>
+            <li><strong>远端路径：</strong><code>/沐源医话备份/</code></li>
+            <li><strong>Web CORS 代理（可选）：</strong>纯网页端若提示跨域拦截可填写自建代理地址；使用安卓 APK 客户端免代理直连！</li>
+            <li><strong>加密主密码：</strong>自行设置一个端到端加密密码（如 <code>TcmClinic2026!</code>）</li>
+          </ul>
+        </li>
+        <li>勾选 <strong>“开启端到端加密 (AES-256-GCM)”</strong> 与自动同步选项，点击 <strong>“立即双向同步”</strong>。</li>
+      </ol>
+      <p style="margin-top:0.5rem;font-size:0.9rem;color:#92400e;">💡 <strong>提示：</strong>在您的出诊手机安卓客户端中，输入完全相同的配置，即可在出诊时随时拉取最新医案！</p>
+    </div>
+
+    <h3>其他同步方式与本地安全快照：</h3>
+    <ul>
+      <li><strong>群晖 / Alist / Nextcloud WebDAV：</strong>服务器地址填对应的 WebDAV URL（如 <code>http://192.168.1.100:5244/dav/</code>），填入用户名与密码即可。</li>
+      <li><strong>S3 兼容存储：</strong>支持 Cloudflare R2、MinIO、阿里云 OSS，内置原生 AWS SigV4 纯前端签名。</li>
+      <li><strong>本机时光机快照：</strong>系统每次同步或导入前自动产生一份纯净三板块快照，最多留存 15 份，误操作可随时回滚。</li>
+    </ul>
+
+    <h2>六、八大格式按三大板块双向导入导出说明（纯净无序号前缀）</h2>
+    <p>无论是导出、云端同步、本地快照还是重新导入恢复，均严格以三大板块（<strong>患者档案</strong>、<strong>诊疗记录+图片</strong>、<strong>处方用药与医嘱+图片</strong>）纯净流转，<strong>绝不添加 <code>1.</code>、<code>2.</code>、<code>3.</code> 等前缀序号或空白默认模板占位文字</strong>：</p>
+    <table>
+      <thead>
+        <tr>
+          <th>导出格式</th>
+          <th>文件扩展名</th>
+          <th>适用场景</th>
+          <th>三大板块与分区图片还原特性</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>JSON</strong></td>
+          <td><code>.json</code></td>
+          <td>完整备份、设备换机迁移</td>
+          <td>完整保留三大板块文字与 <code>sectionImages</code> 分区高清图片，100% 无损还原。</td>
+        </tr>
+        <tr>
+          <td><strong>DOCX</strong></td>
+          <td><code>.docx</code></td>
+          <td>现代 Word 规范排版与归档</td>
+          <td>标题干净无序号前缀，真实将诊疗/处方照片分段嵌入 <code>word/media/</code>，重导时精准归回各自板块。</td>
+        </tr>
+        <tr>
+          <td><strong>DOC</strong></td>
+          <td><code>.doc</code></td>
+          <td>兼容旧版 Word / WPS 图文阅读</td>
+          <td>图文按“患者档案 / 诊疗记录 / 处方用药与医嘱”无序号呈现，文末附带隐藏结构化无损恢复标识。</td>
+        </tr>
+        <tr>
+          <td><strong>XLSX (Excel)</strong></td>
+          <td><code>.xlsx</code></td>
+          <td>科研统计分析、全量表格存储</td>
+          <td>分“医案明细”、“患者档案”、“诊疗图片数据”（带<code>所属板块</code>）三表，3 万字自动分片突破单元格上限。</td>
+        </tr>
+        <tr>
+          <td><strong>CSV</strong></td>
+          <td><code>.csv</code></td>
+          <td>轻量通用表格数据交换</td>
+          <td>带 UTF-8 BOM 防乱码编码，拆分诊疗/处方文字与双图片列，可双向无损互导。</td>
+        </tr>
+        <tr>
+          <td><strong>Markdown</strong></td>
+          <td><code>.md</code></td>
+          <td>Obsidian / Typora 笔记管理</td>
+          <td>无序号前缀分节标明三大板块并嵌入 <code>![诊疗图片]</code> 与 <code>![处方图片]</code>，双击直接显图并可回导。</td>
+        </tr>
+        <tr>
+          <td><strong>TXT</strong></td>
+          <td><code>.txt</code></td>
+          <td>最轻量纯文本长期留档</td>
+          <td>无序号清晰排版三大板块与图片分组标签，记事本可读且文末附带完整恢复段。</td>
+        </tr>
+        <tr>
+          <td><strong>HTML</strong></td>
+          <td><code>.html</code></td>
+          <td>独立离线网页病历报告</td>
+          <td>内嵌绿色医疗卡片分段呈现诊疗与处方图文（无 <code>1./2./3.</code> 序号），双击即开并支持重新导入。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>七、注意事项与临床排坑避坑指南</h2>
+    <div class="card card-warning">
+      <ol>
+        <li><strong>慎用系统清理垃圾功能：</strong>电脑管家或手机自带的清理软件有时会强行清空浏览器“网站存储”，请将“沐源医话”加入清理白名单，并养成每周导出一次 JSON 归档的良好习惯。</li>
+        <li><strong>严禁混淆坚果云密码：</strong>配置 WebDAV 必须使用坚果云“安全选项”生成的 16 位独立应用密码，使用普通登录密码将报 401 权限错误。</li>
+        <li><strong>网页端跨域与 APK 原生直连：</strong>纯网页端若同步坚果云提示跨域 (CORS) 拦截，可填入 Web CORS 代理地址或直接使用 Android APK 原生直连。</li>
+        <li><strong>文件名冒号过滤：</strong>传统带时间戳的文件若含有英文冒号 <code>:</code> 会在 Windows 和 Android 无法写入，系统已自动格式化为安全的时间命名（如 <code>2026-12-17 19-30-00</code>）。</li>
+        <li><strong>安卓客户端导出目录：</strong>安卓手机导出任何文档均保存在 <code>内部存储/文档(Documents)/沐源医话/</code> 目录下，并自动调起系统分享菜单。</li>
+      </ol>
+    </div>
+  </div>
+</body>
+</html>
