@@ -217,17 +217,19 @@ jobs:
                 throw new Error("android/app/build.gradle not found");
               }
               let gradle = fs.readFileSync(p, "utf8");
-              const signingBlock = `    signingConfigs {
-        release {
-            storeFile file("release.jks")
-            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            keyAlias System.getenv("ANDROID_KEY_ALIAS")
-            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
-            v1SigningEnabled true
-            v2SigningEnabled true
-        }
-    }
-`;
+              const signingBlock = [
+                "    signingConfigs {",
+                "        release {",
+                "            storeFile file(\"release.jks\")",
+                "            storePassword System.getenv(\"ANDROID_KEYSTORE_PASSWORD\")",
+                "            keyAlias System.getenv(\"ANDROID_KEY_ALIAS\")",
+                "            keyPassword System.getenv(\"ANDROID_KEY_PASSWORD\")",
+                "            v1SigningEnabled true",
+                "            v2SigningEnabled true",
+                "        }",
+                "    }",
+                ""
+              ].join("\n");
               if (!gradle.includes("signingConfigs {")) {
                 gradle = gradle.replace(/buildTypes\s*\{/, `${signingBlock}    buildTypes {`);
               }
