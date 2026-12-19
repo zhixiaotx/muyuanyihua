@@ -1,6 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import {
   CloudSyncConfig,
+  FormulaTemplate,
   Patient,
   SyncLogEntry,
   SyncProvider,
@@ -17,6 +18,7 @@ import {
   normalizeVisitRecord,
   toCleanExportVisit,
 } from './exportImport';
+import { normalizeFormulaTemplate } from './formulaImport';
 
 export interface SyncBundlePayload {
   schema: 'muyuan-sync-v2';
@@ -24,6 +26,7 @@ export interface SyncBundlePayload {
   deviceId: string;
   patients: Patient[];
   visits: VisitRecord[];
+  customFormulas?: FormulaTemplate[];
   tombstones: TombstoneRecord[];
 }
 
@@ -33,6 +36,7 @@ interface SerializedSyncBundlePayload {
   deviceId: string;
   patients: Patient[];
   visits: CleanExportVisitRecord[];
+  customFormulas?: FormulaTemplate[];
   tombstones: TombstoneRecord[];
 }
 
@@ -49,6 +53,7 @@ export interface SyncExecutionResult {
   success: boolean;
   patients: Patient[];
   visits: VisitRecord[];
+  customFormulas: FormulaTemplate[];
   tombstones: TombstoneRecord[];
   changedLocal: boolean;
   uploadedRemote: boolean;
@@ -310,6 +315,9 @@ const decryptBundleText = async (rawText: string, passphrase: string): Promise<S
     deviceId: obj.deviceId || 'remote',
     patients: obj.patients,
     visits: obj.visits.map(normalizeVisitRecord),
+    customFormulas: Array.isArray(obj.customFormulas)
+      ? obj.customFormulas.map((f, idx) => normalizeFormulaTemplate(f, idx))
+      : [],
     tombstones: Array.isArray(obj.tombstones) ? obj.tombstones : [],
   };
 };
@@ -622,11 +630,22 @@ const pushS3 = async (config: CloudSyncConfig, payloadText: string): Promise<voi
 // ==================== Moodiary 风格双向增量合并算法 ====================
 
 export const mergeSyncDatasets = (
-  local: { patients: Patient[]; visits: VisitRecord[]; tombstones: TombstoneRecord[] },
-  remote: { patients: Patient[]; visits: VisitRecord[]; tombstones: TombstoneRecord[] }
+  local: {
+    patients: Patient[];
+    visits: VisitRecord[];
+    customFormulas?: FormulaTemplate[];
+    tombstones: TombstoneRecord[];
+  },
+  remote: {
+    patients: Patient[];
+    visits: VisitRecord[];
+    customFormulas?: FormulaTemplate[];
+    tombstones: TombstoneRecord[];
+  }
 ): {
   patients: Patient[];
   visits: VisitRecord[];
+  customFormulas: FormulaTemplate[];
   tombstones: TombstoneRecord[];
   changedLocal: boolean;
   needsUpload: boolean;
@@ -720,8 +739,51 @@ export const mergeSyncDatasets = (
     }
   }
 
+  let addedFormulas = 0;
+  let updatedFormulas = 0;
+  let deletedFormulas = 0;
+
+  const localFormulasList = (local.customFormulas || []).map((f, idx) =>
+    normalizeFormulaTemplate(f, idx)
+  );
+  const remoteFormulasList = (remote.customFormulas || []).map((f, idx) =>
+    normalizeFormulaTemplate(f, idx)
+  );
+  const localFormulaMap = new Map(localFormulasList.map((f) => [f.id, f]));
+  const remoteFormulaMap = new Map(remoteFormulasList.map((f) => [f.id, f]));
+  const allFormulaIds = new Set([...localFormulaMap.keys(), ...remoteFormulaMap.keys()]);
+  const mergedFormulas: FormulaTemplate[] = [];
+
+  for (const fid of allFormulaIds) {
+    const lf = localFormulaMap.get(fid);
+    const rf = remoteFormulaMap.get(fid);
+    const tomb = tombstoneMap.get(`formula:${fid}`);
+
+    let chosen: FormulaTemplate | undefined;
+    if (lf && rf) {
+      chosen = (rf.updatedAt || 0) > (lf.updatedAt || 0) ? rf : lf;
+      if ((rf.updatedAt || 0) > (lf.updatedAt || 0)) updatedFormulas++;
+    } else if (rf) {
+      chosen = rf;
+      if (!tomb || tomb.deletedAt <= (rf.updatedAt || 0)) {
+        addedFormulas++;
+      }
+    } else if (lf) {
+      chosen = lf;
+    }
+
+    if (chosen) {
+      if (tomb && tomb.deletedAt > (chosen.updatedAt || 0)) {
+        if (lf) deletedFormulas++;
+        continue;
+      }
+      mergedFormulas.push(chosen);
+    }
+  }
+
   mergedPatients.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   mergedVisits.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  mergedFormulas.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const mergedTombstones = Array.from(tombstoneMap.values());
 
   const changedLocal =
@@ -731,16 +793,21 @@ export const mergeSyncDatasets = (
     addedVisits > 0 ||
     updatedVisits > 0 ||
     deletedVisits > 0 ||
+    addedFormulas > 0 ||
+    updatedFormulas > 0 ||
+    deletedFormulas > 0 ||
     mergedTombstones.length !== local.tombstones.length;
 
   const remoteFingerprint = JSON.stringify({
     p: remote.patients.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
     v: remote.visits.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+    f: remoteFormulasList.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
     t: remote.tombstones.map((x) => `${x.id}:${x.deletedAt}`).sort(),
   });
   const mergedFingerprint = JSON.stringify({
     p: mergedPatients.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
     v: mergedVisits.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+    f: mergedFormulas.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
     t: mergedTombstones.map((x) => `${x.id}:${x.deletedAt}`).sort(),
   });
 
@@ -753,11 +820,15 @@ export const mergeSyncDatasets = (
   if (addedVisits > 0) parts.push(`新增医案 ${addedVisits} 条`);
   if (updatedVisits > 0) parts.push(`更新医案 ${updatedVisits} 条`);
   if (deletedVisits > 0) parts.push(`同步删除医案 ${deletedVisits} 条`);
+  if (addedFormulas > 0) parts.push(`新增自拟/导入方剂 ${addedFormulas} 首`);
+  if (updatedFormulas > 0) parts.push(`更新方剂 ${updatedFormulas} 首`);
+  if (deletedFormulas > 0) parts.push(`同步删除方剂 ${deletedFormulas} 首`);
   const summaryText = parts.length > 0 ? parts.join('、') : '本地与云端数据完全一致';
 
   return {
     patients: mergedPatients,
     visits: mergedVisits,
+    customFormulas: mergedFormulas,
     tombstones: mergedTombstones,
     changedLocal,
     needsUpload,
@@ -804,9 +875,13 @@ export const executeCloudSync = async (options: {
   mode: 'bidirectional' | 'push' | 'pull';
   patients: Patient[];
   visits: VisitRecord[];
+  customFormulas?: FormulaTemplate[];
   tombstones: TombstoneRecord[];
 }): Promise<SyncExecutionResult> => {
   const { config, mode, patients, visits, tombstones } = options;
+  const customFormulas = (options.customFormulas || []).map((f, idx) =>
+    normalizeFormulaTemplate(f, idx)
+  );
   const provider = config.provider;
 
   try {
@@ -821,15 +896,18 @@ export const executeCloudSync = async (options: {
     const serializeBundle = async (
       pList: Patient[],
       vList: VisitRecord[],
+      fList: FormulaTemplate[],
       tList: TombstoneRecord[]
     ): Promise<string> => {
       const cleanVisits = vList.map(normalizeVisitRecord).map(toCleanExportVisit);
+      const cleanFormulas = fList.map((f, idx) => normalizeFormulaTemplate(f, idx));
       const bundle: SerializedSyncBundlePayload = {
         schema: 'muyuan-sync-v2',
         exportedAt: Date.now(),
         deviceId: config.deviceId || 'local',
         patients: pList,
         visits: cleanVisits,
+        customFormulas: cleanFormulas,
         tombstones: tList,
       };
       const plainJson = JSON.stringify(bundle);
@@ -840,6 +918,7 @@ export const executeCloudSync = async (options: {
 
     let finalPatients = patients;
     let finalVisits = visits;
+    let finalFormulas = customFormulas;
     let finalTombstones = tombstones;
     let changedLocal = false;
     let uploadedRemote = false;
@@ -847,55 +926,58 @@ export const executeCloudSync = async (options: {
     let details = '';
 
     if (mode === 'push') {
-      await createLocalSnapshot('云端覆盖上传前备份', patients, visits, tombstones);
-      const outText = await serializeBundle(patients, visits, tombstones);
+      await createLocalSnapshot('云端覆盖上传前备份', patients, visits, tombstones, customFormulas);
+      const outText = await serializeBundle(patients, visits, customFormulas, tombstones);
       await pushRemote(outText);
       uploadedRemote = true;
-      message = `已将本地 ${patients.length} 位患者与 ${visits.length} 条医案上传覆盖云端`;
+      message = `已将本地 ${patients.length} 位患者、${visits.length} 条医案与 ${customFormulas.length} 首方剂上传覆盖云端`;
       details = config.e2eeEnabled ? '已使用 AES-256-GCM 端到端加密传输' : 'JSON 明文同步包';
     } else if (mode === 'pull') {
       const remote = await pullRemote();
       if (!remote) {
         throw new Error('云端暂未找到任何同步备份文件，请先在原设备点击一次上传或双向同步');
       }
-      await createLocalSnapshot('云端覆盖恢复前备份', patients, visits, tombstones);
+      await createLocalSnapshot('云端覆盖恢复前备份', patients, visits, tombstones, customFormulas);
       finalPatients = remote.patients;
       finalVisits = remote.visits;
+      finalFormulas = remote.customFormulas || [];
       finalTombstones = remote.tombstones;
       changedLocal = true;
-      message = `已从云端拉取恢复 ${remote.patients.length} 位患者与 ${remote.visits.length} 条医案`;
+      message = `已从云端拉取恢复 ${remote.patients.length} 位患者、${remote.visits.length} 条医案与 ${finalFormulas.length} 首方剂`;
       details = `云端来源设备: ${remote.deviceId}`;
     } else {
       // Bidirectional smart merge (Moodiary core behavior)
       const remote = await pullRemote();
       if (!remote) {
-        const outText = await serializeBundle(patients, visits, tombstones);
+        const outText = await serializeBundle(patients, visits, customFormulas, tombstones);
         await pushRemote(outText);
         uploadedRemote = true;
-        message = `云端初始化同步完成（已上传 ${patients.length} 位患者、${visits.length} 条医案）`;
+        message = `云端初始化同步完成（已上传 ${patients.length} 位患者、${visits.length} 条医案、${customFormulas.length} 首方剂）`;
         details = '首次在云端建立同步档案';
       } else {
         const merged = mergeSyncDatasets(
-          { patients, visits, tombstones },
+          { patients, visits, customFormulas, tombstones },
           {
             patients: remote.patients,
             visits: remote.visits,
+            customFormulas: remote.customFormulas || [],
             tombstones: remote.tombstones,
           }
         );
 
         if (merged.changedLocal) {
-          await createLocalSnapshot('云端双向合并前自动快照', patients, visits, tombstones);
+          await createLocalSnapshot('云端双向合并前自动快照', patients, visits, tombstones, customFormulas);
         }
 
         finalPatients = merged.patients;
         finalVisits = merged.visits;
+        finalFormulas = merged.customFormulas;
         finalTombstones = merged.tombstones;
         changedLocal = merged.changedLocal;
 
         if (merged.needsUpload || config.e2eeEnabled) {
           if (merged.needsUpload) {
-            const outText = await serializeBundle(finalPatients, finalVisits, finalTombstones);
+            const outText = await serializeBundle(finalPatients, finalVisits, finalFormulas, finalTombstones);
             await pushRemote(outText);
             uploadedRemote = true;
           }
@@ -912,6 +994,7 @@ export const executeCloudSync = async (options: {
       JSON.stringify({
         p: finalPatients.length,
         v: finalVisits.length,
+        f: finalFormulas.length,
         t: finalTombstones.length,
       })
     );
@@ -939,6 +1022,7 @@ export const executeCloudSync = async (options: {
       success: true,
       patients: finalPatients,
       visits: finalVisits,
+      customFormulas: finalFormulas,
       tombstones: finalTombstones,
       changedLocal,
       uploadedRemote,
@@ -962,6 +1046,7 @@ export const executeCloudSync = async (options: {
       success: false,
       patients,
       visits,
+      customFormulas,
       tombstones,
       changedLocal: false,
       uploadedRemote: false,

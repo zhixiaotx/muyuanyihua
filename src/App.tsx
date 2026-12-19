@@ -1,11 +1,12 @@
 /**
  * @license
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: LicenseRef-NonCommercial
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   CloudSyncConfig,
+  FormulaTemplate,
   Patient,
   SyncStatusState,
   TombstoneRecord,
@@ -32,6 +33,7 @@ import {
 } from './utils/storageEngine';
 import { executeCloudSync } from './utils/cloudSync';
 import { normalizeVisitRecord } from './utils/exportImport';
+import { normalizeFormulaTemplate } from './utils/formulaImport';
 
 const readInitialFallbackPatients = (): Patient[] => {
   try {
@@ -59,11 +61,34 @@ const readInitialFallbackVisits = (): VisitRecord[] => {
   return INITIAL_VISITS;
 };
 
+const readInitialFallbackCustomFormulas = (): FormulaTemplate[] => {
+  try {
+    const saved = localStorage.getItem('muyuan_custom_formulas_v1');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed.map((f, idx) => normalizeFormulaTemplate(f, idx));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+};
+
 export default function App() {
   const [patients, setPatients] = useState<Patient[]>(readInitialFallbackPatients);
   const [visits, setVisits] = useState<VisitRecord[]>(readInitialFallbackVisits);
+  const [customFormulas, setCustomFormulas] = useState<FormulaTemplate[]>(
+    readInitialFallbackCustomFormulas
+  );
   const [tombstones, setTombstones] = useState<TombstoneRecord[]>([]);
   const [isDbHydrated, setIsDbHydrated] = useState(false);
+
+  const allFormulas = useMemo(
+    () => [...customFormulas, ...COMMON_FORMULAS],
+    [customFormulas]
+  );
 
   const [syncConfig, setSyncConfig] = useState<CloudSyncConfig>(getDefaultSyncConfig);
   const [syncStatus, setSyncStatus] = useState<SyncStatusState>({ state: 'idle' });
@@ -84,6 +109,7 @@ export default function App() {
       isApplyingRemoteRef.current = true;
       setPatients(dbData.patients);
       setVisits(dbData.visits);
+      setCustomFormulas(dbData.customFormulas || []);
       setTombstones(dbData.tombstones);
       setSyncConfig(loadedSyncConfig);
       if (loadedSyncConfig.lastSyncAt) {
@@ -102,14 +128,15 @@ export default function App() {
   // Persist every dataset mutation to IndexedDB safely once hydrated
   useEffect(() => {
     if (!isDbHydrated) return;
-    saveDatabaseState(patients, visits, tombstones);
-  }, [patients, visits, tombstones, isDbHydrated]);
+    saveDatabaseState(patients, visits, tombstones, customFormulas);
+  }, [patients, visits, tombstones, customFormulas, isDbHydrated]);
 
   const runSilentBidirectionalSync = useCallback(
     async (
       cfg: CloudSyncConfig,
       pList: Patient[],
       vList: VisitRecord[],
+      fList: FormulaTemplate[],
       tList: TombstoneRecord[]
     ) => {
       setSyncStatus((prev) => ({ ...prev, state: 'syncing' }));
@@ -118,6 +145,7 @@ export default function App() {
         mode: 'bidirectional',
         patients: pList,
         visits: vList,
+        customFormulas: fList,
         tombstones: tList,
       });
 
@@ -126,6 +154,7 @@ export default function App() {
           isApplyingRemoteRef.current = true;
           setPatients(res.patients);
           setVisits(res.visits);
+          setCustomFormulas(res.customFormulas || []);
           setTombstones(res.tombstones);
           window.setTimeout(() => {
             isApplyingRemoteRef.current = false;
@@ -153,9 +182,9 @@ export default function App() {
     if (!isDbHydrated || launchSyncedRef.current) return;
     launchSyncedRef.current = true;
     if (syncConfig.enabled && syncConfig.autoSyncOnLaunch) {
-      runSilentBidirectionalSync(syncConfig, patients, visits, tombstones);
+      runSilentBidirectionalSync(syncConfig, patients, visits, customFormulas, tombstones);
     }
-  }, [isDbHydrated, syncConfig, patients, visits, tombstones, runSilentBidirectionalSync]);
+  }, [isDbHydrated, syncConfig, patients, visits, customFormulas, tombstones, runSilentBidirectionalSync]);
 
   // Debounced auto-sync on local edits when enabled
   useEffect(() => {
@@ -166,7 +195,7 @@ export default function App() {
       window.clearTimeout(autoSaveTimerRef.current);
     }
     autoSaveTimerRef.current = window.setTimeout(() => {
-      runSilentBidirectionalSync(syncConfig, patients, visits, tombstones);
+      runSilentBidirectionalSync(syncConfig, patients, visits, customFormulas, tombstones);
     }, 2500);
 
     return () => {
@@ -174,7 +203,7 @@ export default function App() {
         window.clearTimeout(autoSaveTimerRef.current);
       }
     };
-  }, [patients, visits, tombstones, isDbHydrated, syncConfig, runSilentBidirectionalSync]);
+  }, [patients, visits, customFormulas, tombstones, isDbHydrated, syncConfig, runSilentBidirectionalSync]);
 
   // View state
   const [currentView, setCurrentView] = useState<'search' | 'consultation'>('search');
@@ -315,9 +344,53 @@ export default function App() {
     setCurrentView('consultation');
   };
 
-  const handleRestoreData = (restoredPatients: Patient[], restoredVisits: VisitRecord[]) => {
+  const handleAddCustomFormulas = (incoming: FormulaTemplate[]) => {
+    if (!incoming || incoming.length === 0) return;
     const now = Date.now();
-    createLocalSnapshot('多格式导入恢复前自动快照', patients, visits, tombstones);
+    const stamped = incoming.map((f, idx) =>
+      normalizeFormulaTemplate(
+        {
+          ...f,
+          isCustom: true,
+          createdAt: f.createdAt ?? now,
+          updatedAt: now,
+        },
+        idx
+      )
+    );
+    setCustomFormulas((prev) => {
+      const map = new Map<string, FormulaTemplate>();
+      stamped.forEach((f) => map.set(f.id, f));
+      prev.forEach((f) => {
+        if (!map.has(f.id)) map.set(f.id, f);
+      });
+      return Array.from(map.values());
+    });
+  };
+
+  const handleDeleteCustomFormula = (formulaId: string) => {
+    const now = Date.now();
+    const tombstone: TombstoneRecord = {
+      id: `formula:${formulaId}`,
+      entityId: formulaId,
+      entityType: 'formula',
+      deletedAt: now,
+    };
+    setCustomFormulas((prev) => prev.filter((f) => f.id !== formulaId));
+    setTombstones((prev) => {
+      const map = new Map(prev.map((t) => [t.id, t]));
+      map.set(tombstone.id, tombstone);
+      return Array.from(map.values());
+    });
+  };
+
+  const handleRestoreData = (
+    restoredPatients: Patient[],
+    restoredVisits: VisitRecord[],
+    restoredFormulas?: FormulaTemplate[]
+  ) => {
+    const now = Date.now();
+    createLocalSnapshot('多格式导入恢复前自动快照', patients, visits, tombstones, customFormulas);
     setPatients(
       restoredPatients.map((p) => ({
         ...p,
@@ -334,17 +407,38 @@ export default function App() {
         })
       )
     );
+    if (Array.isArray(restoredFormulas)) {
+      setCustomFormulas(
+        restoredFormulas.map((f, idx) =>
+          normalizeFormulaTemplate(
+            {
+              ...f,
+              isCustom: true,
+              createdAt: f.createdAt ?? now,
+              updatedAt: now,
+            },
+            idx
+          )
+        )
+      );
+    }
   };
 
   const handleApplySyncedDataset = (
     nextPatients: Patient[],
     nextVisits: VisitRecord[],
-    nextTombstones: TombstoneRecord[]
+    nextTombstones: TombstoneRecord[],
+    nextCustomFormulas?: FormulaTemplate[]
   ) => {
     isApplyingRemoteRef.current = true;
     setPatients(nextPatients);
     setVisits(nextVisits.map(normalizeVisitRecord));
     setTombstones(nextTombstones);
+    if (Array.isArray(nextCustomFormulas)) {
+      setCustomFormulas(
+        nextCustomFormulas.map((f, idx) => normalizeFormulaTemplate(f, idx))
+      );
+    }
     window.setTimeout(() => {
       isApplyingRemoteRef.current = false;
     }, 150);
@@ -412,7 +506,9 @@ export default function App() {
               setEditingVisit(null);
               setCurrentView('search');
             }}
-            formulas={COMMON_FORMULAS}
+            formulas={allFormulas}
+            onAddCustomFormulas={handleAddCustomFormulas}
+            onDeleteCustomFormula={handleDeleteCustomFormula}
           />
         )}
       </main>
@@ -457,8 +553,10 @@ export default function App() {
 
       {isFormulasOpen && (
         <FormulaLibraryModal
-          formulas={COMMON_FORMULAS}
+          formulas={allFormulas}
           onClose={() => setIsFormulasOpen(false)}
+          onAddCustomFormulas={handleAddCustomFormulas}
+          onDeleteCustomFormula={handleDeleteCustomFormula}
         />
       )}
 
@@ -472,6 +570,7 @@ export default function App() {
         <BackupRestoreModal
           patients={patients}
           visits={visits}
+          customFormulas={customFormulas}
           onClose={() => setIsBackupOpen(false)}
           onRestoreData={handleRestoreData}
           onOpenCloudSync={() => setIsCloudSyncOpen(true)}
@@ -482,6 +581,7 @@ export default function App() {
         <CloudSyncModal
           patients={patients}
           visits={visits}
+          customFormulas={customFormulas}
           tombstones={tombstones}
           syncConfig={syncConfig}
           onUpdateSyncConfig={setSyncConfig}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Patient, VisitRecord, FormulaTemplate } from '../types';
 import {
   Stethoscope,
@@ -12,16 +12,20 @@ import {
   UserPlus,
   FileText,
   ZoomIn,
+  Search,
+  FileUp,
 } from 'lucide-react';
 import { NewPatientModal } from './NewPatientModal';
 import { ConfirmModal } from './ConfirmModal';
 import { FormulaLibraryModal } from './FormulaLibraryModal';
+import { FormulaImportModal } from './FormulaImportModal';
 import { loadAiProfiles, loadActiveAiProfileId } from '../utils/aiApiConfig';
 import {
   getVisitExamSummaryText,
   getVisitPrescriptionSummaryText,
   normalizeVisitRecord,
 } from '../utils/exportImport';
+import { formatFormulaForPrescription } from '../utils/formulaImport';
 
 interface ConsultationFormProps {
   patients: Patient[];
@@ -31,6 +35,8 @@ interface ConsultationFormProps {
   onSaveVisit: (visit: VisitRecord) => void;
   onCancel: () => void;
   formulas: FormulaTemplate[];
+  onAddCustomFormulas?: (formulas: FormulaTemplate[]) => void;
+  onDeleteCustomFormula?: (formulaId: string) => void;
 }
 
 const buildInitialExamText = (visit?: VisitRecord | null): string => {
@@ -40,7 +46,7 @@ const buildInitialExamText = (visit?: VisitRecord | null): string => {
 
 const buildInitialPrescriptionText = (visit?: VisitRecord | null): string => {
   if (!visit) return '';
-  return getVisitPrescriptionSummaryText(normalizeVisitRecord(visit));
+  return getVisitPrescriptionSummaryText(normalizeVisitRecord(visit), false);
 };
 
 const formatNowDateTime = () => {
@@ -81,6 +87,8 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
   onSaveVisit,
   onCancel,
   formulas,
+  onAddCustomFormulas,
+  onDeleteCustomFormula,
 }) => {
   const [patientId, setPatientId] = useState(
     editingVisit?.patientId || selectedPatientId || patients[0]?.id || ''
@@ -110,9 +118,10 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
   const [prescriptionText, setPrescriptionText] = useState(() =>
     buildInitialPrescriptionText(editingVisit)
   );
-  const [prescriptionImages, setPrescriptionImages] = useState<string[]>(
+  const [prescriptionImages] = useState<string[]>(
     () => editingVisit?.sectionImages?.prescription || []
   );
+  const [patientNote, setPatientNote] = useState(() => editingVisit?.advice || '');
 
   // AI loading & validation state
   const [isAiLoading, setIsAiLoading] = useState(false);
@@ -120,11 +129,54 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
   const [sampleIndex, setSampleIndex] = useState(0);
   const [previewModalImage, setPreviewModalImage] = useState<string | null>(null);
   const [isFormulaPickerOpen, setIsFormulaPickerOpen] = useState(false);
+  const [formulaImportTab, setFormulaImportTab] = useState<'file' | 'image' | 'manual' | null>(null);
+  const [formulaSearchTerm, setFormulaSearchTerm] = useState('');
+  const [isFormulaDropdownOpen, setIsFormulaDropdownOpen] = useState(false);
+  const formulaSearchRef = useRef<HTMLDivElement>(null);
   const [pendingImageDelete, setPendingImageDelete] = useState<{
     index: number;
     imgSrc: string;
     setter: React.Dispatch<React.SetStateAction<string[]>>;
   } | null>(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        formulaSearchRef.current &&
+        !formulaSearchRef.current.contains(event.target as Node)
+      ) {
+        setIsFormulaDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const matchedFormulas = useMemo(() => {
+    const q = formulaSearchTerm.trim().toLowerCase();
+    if (!q) return [];
+    const scored: { formula: FormulaTemplate; score: number }[] = [];
+    for (const f of formulas) {
+      const name = f.name.toLowerCase();
+      const source = (f.source || '').toLowerCase();
+      const category = (f.category || '').toLowerCase();
+      const indication = (f.indication || '').toLowerCase();
+      const herbsText = (f.composition || []).map((h) => h.name.toLowerCase()).join(' ');
+      if (name === q) {
+        scored.push({ formula: f, score: 100 });
+      } else if (name.startsWith(q)) {
+        scored.push({ formula: f, score: 80 });
+      } else if (name.includes(q)) {
+        scored.push({ formula: f, score: 60 });
+      } else if (herbsText.includes(q)) {
+        scored.push({ formula: f, score: 40 });
+      } else if (category.includes(q) || source.includes(q) || indication.includes(q)) {
+        scored.push({ formula: f, score: 20 });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score || a.formula.name.length - b.formula.name.length);
+    return scored.map((item) => item.formula);
+  }, [formulas, formulaSearchTerm]);
 
   const currentPatient = patients.find((p) => p.id === patientId);
 
@@ -199,10 +251,7 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
   };
 
   const handleInsertFormulaText = (f: FormulaTemplate) => {
-    const herbsLine = f.composition
-      .map((h) => `${h.name} ${h.dosage}${h.note ? `(${h.note})` : ''}`)
-      .join('，');
-    const block = `${f.name}（7剂）\n${herbsLine}`;
+    const block = formatFormulaForPrescription(f);
     setPrescriptionText((prev) => (prev.trim() ? `${prev.trim()}\n\n${block}` : block));
   };
 
@@ -269,7 +318,12 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
     }
 
     const allImages = [...examImages, ...prescriptionImages];
-    if (!examText.trim() && !prescriptionText.trim() && allImages.length === 0) {
+    if (
+      !examText.trim() &&
+      !prescriptionText.trim() &&
+      !patientNote.trim() &&
+      allImages.length === 0
+    ) {
       setFormError('请至少输入一段文字或导入一张图片后再保存。');
       return;
     }
@@ -313,7 +367,7 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
       herbs: [],
       dosesCount: 0,
       usage: '',
-      advice: '',
+      advice: patientNote.trim(),
       images: allImages,
       sectionImages: {
         exam: examImages,
@@ -540,8 +594,10 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-4">
           <h3 className="text-base font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center space-x-2">
             <Stethoscope className="w-5 h-5 text-emerald-700" />
-            <span>诊疗记录+图片导入</span>
+            <span>诊疗记录</span>
           </h3>
+
+          {renderImageImporter(examImages, setExamImages, '舌苔照片/患者面象/病情/医院化验单/检查报告图片')}
 
           <textarea
             value={examText}
@@ -550,17 +606,122 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
             rows={5}
             className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 leading-relaxed"
           />
-
-          {renderImageImporter(examImages, setExamImages, '舌苔照片/患者面象/病情/医院化验单/检查报告图片')}
         </div>
 
         {/* 3. 处方与医嘱（文字输入 + 导入图片） */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-100 pb-3">
-            <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
-              <FileText className="w-5 h-5 text-emerald-700" />
-              <span>处方用药与医嘱文字 + 图片导入</span>
-            </h3>
+          <div className="space-y-3 border-b border-slate-100 pb-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2 shrink-0">
+                <FileText className="w-5 h-5 text-emerald-700" />
+                <span>处方用药与医嘱</span>
+              </h3>
+
+              {/* Inline Formula Search */}
+              <div ref={formulaSearchRef} className="relative w-full sm:w-72 md:w-80">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={formulaSearchTerm}
+                  onChange={(e) => {
+                    setFormulaSearchTerm(e.target.value);
+                    setIsFormulaDropdownOpen(true);
+                  }}
+                  onFocus={() => {
+                    if (formulaSearchTerm.trim()) setIsFormulaDropdownOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setIsFormulaDropdownOpen(false);
+                    } else if (e.key === 'Enter' && isFormulaDropdownOpen) {
+                      e.preventDefault();
+                      if (matchedFormulas.length > 0) {
+                        handleInsertFormulaText(matchedFormulas[0]);
+                        setFormulaSearchTerm('');
+                        setIsFormulaDropdownOpen(false);
+                      }
+                    }
+                  }}
+                  placeholder="搜索方剂名、药味或主治..."
+                  className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                />
+                {formulaSearchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormulaSearchTerm('');
+                      setIsFormulaDropdownOpen(false);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                    aria-label="清空方剂搜索"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                {isFormulaDropdownOpen && formulaSearchTerm.trim() && (
+                  <div className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+                    {matchedFormulas.length === 0 ? (
+                      <div className="px-3.5 py-4 text-center text-xs text-slate-500">
+                        未找到与「{formulaSearchTerm.trim()}」匹配的方剂
+                      </div>
+                    ) : (
+                      <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                        {matchedFormulas.slice(0, 12).map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => {
+                              handleInsertFormulaText(f);
+                              setFormulaSearchTerm('');
+                              setIsFormulaDropdownOpen(false);
+                            }}
+                            className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 transition space-y-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
+                                <span className="truncate">{f.name}</span>
+                                {f.isCustom && (
+                                  <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-semibold shrink-0">
+                                    自拟/导入
+                                  </span>
+                                )}
+                                {f.images && f.images.length > 0 && (
+                                  <span className="text-[10px] bg-sky-100 text-sky-800 px-1.5 py-0.5 rounded font-medium shrink-0">
+                                    {f.images.length}图
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded shrink-0">
+                                {f.category || f.source}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {f.composition.length > 0
+                                ? f.composition.map((h) => `${h.name} ${h.dosage}`).join('，')
+                                : f.indication || f.source}
+                            </p>
+                          </button>
+                        ))}
+                        {matchedFormulas.length > 12 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsFormulaDropdownOpen(false);
+                              setIsFormulaPickerOpen(true);
+                            }}
+                            className="w-full px-3.5 py-2 text-center text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 transition"
+                          >
+                            共匹配 {matchedFormulas.length} 首方剂，点击打开全部经方库
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs text-slate-500 shrink-0">快捷插入经典方：</span>
               {(() => {
@@ -598,6 +759,28 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
               >
                 全部经方库 ({formulas.length})
               </button>
+              {onAddCustomFormulas && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setFormulaImportTab('file')}
+                    className="text-xs bg-emerald-700 hover:bg-emerald-600 text-white px-2.5 py-1 rounded-lg font-semibold transition flex items-center gap-1 shadow-xs"
+                    title="导入 TXT / JSON 格式方剂或自拟方，保存后自动加入经典方剂参考库"
+                  >
+                    <FileUp className="w-3.5 h-3.5 shrink-0" />
+                    <span>导入方剂/自拟方</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormulaImportTab('image')}
+                    className="text-xs bg-sky-700 hover:bg-sky-600 text-white px-2.5 py-1 rounded-lg font-semibold transition flex items-center gap-1 shadow-xs"
+                    title="导入或拍摄方剂图片存入经典方剂参考库"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span>图片存方</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -609,11 +792,23 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
             className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 leading-relaxed"
           />
 
-          {renderImageImporter(
-            prescriptionImages,
-            setPrescriptionImages,
-            '手写处方笺 / 药方拍照图片'
-          )}
+          <div className="bg-amber-50/60 p-3 sm:p-4 rounded-xl border border-amber-200/80 space-y-2">
+            <label
+              htmlFor="patient-note-textarea"
+              className="flex items-center space-x-2 text-xs font-bold text-amber-900"
+            >
+              <FileText className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>患者备注栏</span>
+            </label>
+            <textarea
+              id="patient-note-textarea"
+              value={patientNote}
+              onChange={(e) => setPatientNote(e.target.value)}
+              placeholder="可填写遗漏事项、服药注意事项、饮食忌口、生活调护或复诊提醒等..."
+              rows={3}
+              className="w-full bg-white border border-amber-200 rounded-xl p-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 leading-relaxed"
+            />
+          </div>
         </div>
 
         {/* 5. Submit Bar */}
@@ -714,6 +909,25 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
           onSelectFormula={(formula) => {
             handleInsertFormulaText(formula);
             setIsFormulaPickerOpen(false);
+          }}
+          onAddCustomFormulas={onAddCustomFormulas}
+          onDeleteCustomFormula={onDeleteCustomFormula}
+        />
+      )}
+
+      {formulaImportTab && onAddCustomFormulas && (
+        <FormulaImportModal
+          defaultTab={formulaImportTab}
+          allowInsertToRx={true}
+          onClose={() => setFormulaImportTab(null)}
+          onSaveFormulas={(newFormulas, shouldInsert) => {
+            onAddCustomFormulas(newFormulas);
+            if (shouldInsert && newFormulas.length > 0) {
+              setPrescriptionText((prev) => {
+                const blocks = newFormulas.map(formatFormulaForPrescription).join('\n\n');
+                return prev.trim() ? `${prev.trim()}\n\n${blocks}` : blocks;
+              });
+            }
           }}
         />
       )}

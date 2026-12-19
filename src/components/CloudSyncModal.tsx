@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import {
   CloudSyncConfig,
+  FormulaTemplate,
   LocalSnapshot,
   Patient,
   SyncLogEntry,
@@ -46,13 +47,15 @@ import { ConfirmModal } from './ConfirmModal';
 interface CloudSyncModalProps {
   patients: Patient[];
   visits: VisitRecord[];
+  customFormulas?: FormulaTemplate[];
   tombstones: TombstoneRecord[];
   syncConfig: CloudSyncConfig;
   onUpdateSyncConfig: (next: CloudSyncConfig) => void;
   onApplySyncedDataset: (
     nextPatients: Patient[],
     nextVisits: VisitRecord[],
-    nextTombstones: TombstoneRecord[]
+    nextTombstones: TombstoneRecord[],
+    nextCustomFormulas?: FormulaTemplate[]
   ) => void;
   onClose: () => void;
 }
@@ -77,6 +80,7 @@ const formatTimestamp = (ts?: number): string => {
 export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   patients,
   visits,
+  customFormulas = [],
   tombstones,
   syncConfig,
   onUpdateSyncConfig,
@@ -109,14 +113,14 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
 
   const refreshDiagnostics = useCallback(async () => {
     const [stats, snapList, logs] = await Promise.all([
-      getStorageStats(patients, visits, tombstones),
+      getStorageStats(patients, visits, tombstones, customFormulas),
       listLocalSnapshots(),
       loadSyncLogs(),
     ]);
     setStorageStats(stats);
     setSnapshots(snapList);
     setSyncLogs(logs);
-  }, [patients, visits, tombstones]);
+  }, [patients, visits, tombstones, customFormulas]);
 
   useEffect(() => {
     refreshDiagnostics();
@@ -163,12 +167,13 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
       mode,
       patients,
       visits,
+      customFormulas,
       tombstones,
     });
 
     if (res.success) {
       if (res.changedLocal) {
-        onApplySyncedDataset(res.patients, res.visits, res.tombstones);
+        onApplySyncedDataset(res.patients, res.visits, res.tombstones, res.customFormulas);
       }
       setDraftConfig(res.updatedConfig);
       onUpdateSyncConfig(res.updatedConfig);
@@ -198,12 +203,18 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   };
 
   const handleCreateManualSnapshot = async () => {
-    const snap = await createLocalSnapshot('手动创建本机安全快照', patients, visits, tombstones);
+    const snap = await createLocalSnapshot(
+      '手动创建本机安全快照',
+      patients,
+      visits,
+      tombstones,
+      customFormulas
+    );
     if (snap) {
       setFeedback({
         type: 'success',
         title: '已创建本机时光机快照',
-        detail: `记录 ${snap.patientCount} 位患者 / ${snap.visitCount} 诊 / ${snap.imageCount} 张图（${formatBytes(snap.sizeBytes)}）`,
+        detail: `记录 ${snap.patientCount} 位患者 / ${snap.visitCount} 诊 / ${snap.formulaCount || 0} 首方剂 / ${snap.imageCount} 张图（${formatBytes(snap.sizeBytes)}）`,
       });
       await refreshDiagnostics();
     }
@@ -216,12 +227,13 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
         onApplySyncedDataset(
           parsed.patients,
           parsed.visits,
-          Array.isArray(parsed.tombstones) ? parsed.tombstones : []
+          Array.isArray(parsed.tombstones) ? parsed.tombstones : [],
+          Array.isArray(parsed.customFormulas) ? parsed.customFormulas : undefined
         );
         setFeedback({
           type: 'success',
           title: '快照回滚成功',
-          detail: `已恢复至 ${formatTimestamp(snap.createdAt)} 的全部医案与图片。`,
+          detail: `已恢复至 ${formatTimestamp(snap.createdAt)} 的全部医案、方剂与图片。`,
         });
         await refreshDiagnostics();
       }
@@ -799,9 +811,9 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                   </div>
                 </div>
                 <div className="border border-slate-200 rounded-2xl p-3.5 bg-slate-50">
-                  <div className="text-[11px] text-slate-500">患者 / 医案 / 图片</div>
+                  <div className="text-[11px] text-slate-500">患者 / 医案 / 方剂 / 图片</div>
                   <div className="text-sm font-bold text-slate-900 mt-1 tabular-nums">
-                    {patients.length} / {visits.length} / {storageStats?.imageCount || 0}
+                    {patients.length} / {visits.length} / {customFormulas.length} / {storageStats?.imageCount || 0}
                   </div>
                 </div>
                 <div className="border border-slate-200 rounded-2xl p-3.5 bg-slate-50">
@@ -849,7 +861,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                         <div className="min-w-0 space-y-0.5">
                           <div className="text-xs font-bold text-slate-800">{snap.reason}</div>
                           <div className="text-[11px] text-slate-500 tabular-nums">
-                            {formatTimestamp(snap.createdAt)} · {snap.patientCount} 位患者 · {snap.visitCount} 诊 · {snap.imageCount} 图 · {formatBytes(snap.sizeBytes)}
+                            {formatTimestamp(snap.createdAt)} · {snap.patientCount} 位患者 · {snap.visitCount} 诊 · {snap.formulaCount || 0} 方 · {snap.imageCount} 图 · {formatBytes(snap.sizeBytes)}
                           </div>
                         </div>
                         <div className="flex items-center space-x-1.5 shrink-0">
@@ -973,8 +985,8 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
         title={pendingSyncConfirmMode === 'push' ? '确认上传覆盖云端' : '确认从云端拉取覆盖本机'}
         message={
           pendingSyncConfirmMode === 'push'
-            ? '确认将本机全部患者与医案（共 3 大核心板块）上传覆盖云端备份吗？'
-            : '确认从云端拉取档案并覆盖本机当前数据吗？（操作前将自动生成本机恢复快照）'
+            ? '确认将本机全部患者、医案与自拟/导入方剂（含图片）上传覆盖云端备份吗？'
+            : '确认从云端拉取档案（含自拟/导入方剂）并覆盖本机当前数据吗？（操作前将自动生成本机恢复快照）'
         }
         confirmText={pendingSyncConfirmMode === 'push' ? '确认上传覆盖' : '确认拉取覆盖'}
         onCancel={() => setPendingSyncConfirmMode(null)}
@@ -996,7 +1008,8 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
             <>
               确认将本机数据回滚至 <strong className="text-slate-900">{formatTimestamp(pendingRestoreSnapshot.createdAt)}</strong>{' '}
               的快照吗？（包含 <strong>{pendingRestoreSnapshot.patientCount}</strong> 位患者、
-              <strong>{pendingRestoreSnapshot.visitCount}</strong> 条医案）
+              <strong>{pendingRestoreSnapshot.visitCount}</strong> 条医案、
+              <strong>{pendingRestoreSnapshot.formulaCount || 0}</strong> 首自拟/导入方剂）
             </>
           ) : (
             ''

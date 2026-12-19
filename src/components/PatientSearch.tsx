@@ -84,7 +84,7 @@ export const PatientSearch: React.FC<PatientSearchProps> = ({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="请输入患者姓名（如：符琼松、张三）、手机号或拼音首字母..."
+              placeholder="请输入患者姓名（如：林清远、周明轩）、手机号或拼音首字母..."
               className="w-full pl-12 pr-32 py-4 bg-white text-slate-900 rounded-xl shadow-xl text-base md:text-lg focus:outline-none focus:ring-4 focus:ring-amber-400 font-medium placeholder:text-slate-400 scroll-mt-24"
               autoFocus
             />

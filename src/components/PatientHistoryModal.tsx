@@ -547,7 +547,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                         setConfirmDeletePatient(false);
                         onEditPatient(patient);
                       }}
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold flex items-center space-x-1.5 transition whitespace-nowrap"
+                      className="h-9 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
                     >
                       <Edit3 className="w-3.5 h-3.5 shrink-0" />
                       <span>修改档案</span>
@@ -557,7 +557,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setConfirmDeletePatient(true)}
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold flex items-center space-x-1.5 transition whitespace-nowrap"
+                      className="h-9 px-3 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
                     >
                       <Trash2 className="w-3.5 h-3.5 shrink-0" />
                       <span>删除患者</span>
@@ -590,33 +590,40 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
             </div>
           ) : (
             <div className="space-y-4 sm:space-y-6">
-              {patientVisits.map((rawVisit) => {
+              {patientVisits.map((rawVisit, index) => {
                 const visit = normalizeVisitRecord(rawVisit);
                 const examSummary = getVisitExamSummaryText(visit);
-                const rxSummary = getVisitPrescriptionSummaryText(visit);
+                const rxSummary = getVisitPrescriptionSummaryText(visit, false);
                 const examImages = visit.sectionImages?.exam || [];
                 const rxImages = visit.sectionImages?.prescription || [];
+                const displayVisitNo = `V${String(patientVisits.length - index).padStart(3, '0')}`;
 
                 return (
-                  <div key={visit.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-6 relative overflow-hidden print-visit-card">
-                    <div className="absolute top-0 left-0 w-2 h-full bg-emerald-700 print:hidden"></div>
+                  <div key={visit.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 pl-5 sm:p-5 sm:pl-6 relative overflow-hidden print-visit-card">
+                    <div className="absolute top-0 left-0 w-1.5 h-full bg-emerald-700 print:hidden"></div>
 
                     {/* Visit Header */}
-                    <div className="flex flex-wrap items-center justify-between pb-4 border-b border-slate-100 gap-2">
-                      <div className="flex items-center space-x-3">
-                        <span className="text-xs bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg font-bold">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3.5 border-b border-slate-100">
+                      <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 min-w-0">
+                        <span className="text-xs bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-lg font-bold shrink-0">
                           {visit.visitType}
                         </span>
-                        <span className="text-sm font-bold text-slate-800 flex items-center">
-                          <Calendar className="w-4 h-4 mr-1 text-emerald-700" />
-                          {visit.date}
+                        <span className="text-sm font-bold text-slate-800 inline-flex items-center gap-1.5 tabular-nums whitespace-nowrap">
+                          <Calendar className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span>{visit.date}</span>
+                        </span>
+                        <span
+                          className="text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md tabular-nums whitespace-nowrap shrink-0"
+                          title={`原始医案ID: ${visit.id}`}
+                        >
+                          编号: {displayVisitNo}
                         </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end print:hidden">
                         <button
                           type="button"
                           onClick={() => onEditVisit(visit)}
-                          className="text-xs bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 px-3 py-1.5 rounded-xl font-medium transition flex items-center space-x-1 border border-slate-200 print:hidden whitespace-nowrap"
+                          className="h-9 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
                           title="修改此条看诊资料"
                         >
                           <Edit3 className="w-3.5 h-3.5 shrink-0" />
@@ -626,25 +633,21 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteVisitId(visit.id)}
-                            className="text-xs bg-red-50 hover:bg-red-100 text-red-700 px-3 py-1.5 rounded-xl font-medium transition flex items-center space-x-1 border border-red-200 print:hidden whitespace-nowrap"
+                            className="h-9 px-3 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
                             title="删除此条看诊记录"
                           >
                             <Trash2 className="w-3.5 h-3.5 shrink-0" />
                             <span>删除此医案</span>
                           </button>
                         )}
-                        <span className="text-xs text-slate-400 font-mono">编号: {visit.id}</span>
                       </div>
                     </div>
 
-                    {/* 2. 诊疗记录+图片导入 */}
+                    {/* 2. 诊疗记录 */}
                     <div className="my-4 bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3 text-xs">
-                      <span className="font-bold text-emerald-800 block">【诊疗记录+图片导入】</span>
-                      <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
-                        {examSummary || (examImages.length > 0 ? '详见下方诊疗图片' : '无')}
-                      </p>
+                      <span className="font-bold text-emerald-800 block">【诊疗记录】</span>
                       {examImages.length > 0 && (
-                        <div className="pt-2 border-t border-slate-200/80">
+                        <div className="pb-3 border-b border-slate-200/80">
                           <span className="text-xs font-bold text-emerald-900 flex items-center mb-2">
                             <ImageIcon className="w-3.5 h-3.5 mr-1 shrink-0" />
                             舌苔照片/患者面象/病情/医院化验单/检查报告图片 ({examImages.length}张)：
@@ -667,16 +670,28 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                           </div>
                         </div>
                       )}
+                      <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
+                        {examSummary || (examImages.length > 0 ? '详见上方诊疗图片' : '无')}
+                      </p>
                     </div>
 
-                    {/* 3. 处方用药与医嘱文字 + 图片导入 */}
+                    {/* 3. 处方用药与医嘱 */}
                     <div className="bg-emerald-50/50 border border-emerald-100 rounded-xl p-4 space-y-3 text-xs">
-                      <span className="font-bold text-emerald-900 block">【处方用药与医嘱文字 + 图片导入】</span>
+                      <span className="font-bold text-emerald-900 block">【处方用药与医嘱】</span>
                       <div className="text-slate-700 bg-white p-3 rounded-xl border border-emerald-200">
                         <p className="whitespace-pre-wrap leading-relaxed">
                           {rxSummary || (rxImages.length > 0 ? '详见下方处方图片' : '无')}
                         </p>
                       </div>
+
+                      {visit.advice && (
+                        <div className="bg-amber-50/70 p-3 rounded-xl border border-amber-200/80 space-y-1">
+                          <span className="font-bold text-amber-900 block">患者备注：</span>
+                          <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
+                            {visit.advice}
+                          </p>
+                        </div>
+                      )}
 
                       {rxImages.length > 0 && (
                         <div className="pt-2 border-t border-emerald-100">

@@ -97,14 +97,18 @@ export interface FormulaTemplate {
   usage?: string;     // 用法 / 煎服法
   contraindication?: string; // 禁忌
   originalText?: string; // 经典原文条文
+  images?: string[];     // 自拟方/导入方剂附带的图片（Base64 Data URL）
+  isCustom?: boolean;    // 是否为用户导入/自拟方剂（区别于内置经典方）
+  createdAt?: number;    // 创建时间戳（ms）
+  updatedAt?: number;    // 最后更新时间戳（ms，用于云端多端合并）
 }
 
 // ==================== 存储引擎与云端同步模型（参考 Moodiary 架构） ====================
 
 export interface TombstoneRecord {
-  id: string;            // 格式: "patient:<id>" | "visit:<id>"
+  id: string;            // 格式: "patient:<id>" | "visit:<id>" | "formula:<id>"
   entityId: string;
-  entityType: 'patient' | 'visit';
+  entityType: 'patient' | 'visit' | 'formula';
   deletedAt: number;     // 删除时间戳（ms）
 }
 
@@ -115,6 +119,7 @@ export interface LocalSnapshot {
   patientCount: number;
   visitCount: number;
   imageCount: number;
+  formulaCount?: number;
   sizeBytes: number;
   payloadJson: string;
 }

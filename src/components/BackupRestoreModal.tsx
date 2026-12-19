@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Patient, VisitRecord } from '../types';
+import { FormulaTemplate, Patient, VisitRecord } from '../types';
 import {
   X,
   Download,
@@ -33,19 +33,26 @@ import {
   shareExportedFile,
   copyExportedText,
 } from '../utils/exportImport';
+import { countFormulaImages } from '../utils/formulaImport';
 import { ConfirmModal } from './ConfirmModal';
 
 interface BackupRestoreModalProps {
   patients: Patient[];
   visits: VisitRecord[];
+  customFormulas?: FormulaTemplate[];
   onClose: () => void;
-  onRestoreData: (patients: Patient[], visits: VisitRecord[]) => void;
+  onRestoreData: (
+    patients: Patient[],
+    visits: VisitRecord[],
+    customFormulas?: FormulaTemplate[]
+  ) => void;
   onOpenCloudSync?: () => void;
 }
 
 export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   patients,
   visits,
+  customFormulas = [],
   onClose,
   onRestoreData,
   onOpenCloudSync,
@@ -62,7 +69,9 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [pendingImportResult, setPendingImportResult] = useState<ParsedImportResult | null>(null);
 
-  const totalImagesCount = visits.reduce((sum, v) => sum + (v.images?.length || 0), 0);
+  const totalImagesCount =
+    visits.reduce((sum, v) => sum + (v.images?.length || 0), 0) +
+    countFormulaImages(customFormulas);
 
   const runSyncExport = async (fn: () => ExportedFilePayload) => {
     setErrorMsg('');
@@ -84,7 +93,9 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     setCopiedFlag(false);
     setIsExportingDoc(true);
     try {
-      const payload = await ensureNativeSaved(await exportToDoc(patients, visits));
+      const payload = await ensureNativeSaved(
+        await exportToDoc(patients, visits, undefined, customFormulas)
+      );
       setLastExported(payload);
       if (payload.nativeError) {
         setErrorMsg(`写入手机存储遇到问题：${payload.nativeError}，请尝试点击“系统分享”。`);
@@ -102,7 +113,9 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     setCopiedFlag(false);
     setIsExportingDocx(true);
     try {
-      const payload = await ensureNativeSaved(await exportToDocx(patients, visits));
+      const payload = await ensureNativeSaved(
+        await exportToDocx(patients, visits, undefined, customFormulas)
+      );
       setLastExported(payload);
       if (payload.nativeError) {
         setErrorMsg(`写入手机存储遇到问题：${payload.nativeError}，请尝试点击“系统分享”。`);
@@ -137,8 +150,14 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   };
 
   const executeImportResult = (result: ParsedImportResult) => {
-    if (importMode === 'replace' && result.mode === 'structured') {
-      onRestoreData(result.patients, result.visits);
+    const incomingFormulas = result.customFormulas || [];
+    const isFormulaOnlyFile =
+      result.patients.length === 0 &&
+      result.visits.length === 0 &&
+      incomingFormulas.length > 0;
+
+    if (importMode === 'replace' && result.mode === 'structured' && !isFormulaOnlyFile) {
+      onRestoreData(result.patients, result.visits, incomingFormulas);
     } else {
       // Merge without duplicating identical IDs
       const existingPatientIds = new Set(patients.map((p) => p.id));
@@ -155,11 +174,22 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
         return incoming || v;
       });
 
-      onRestoreData([...newPatients, ...updatedPatients], [...newVisits, ...updatedVisits]);
+      const existingFormulaIds = new Set(customFormulas.map((f) => f.id));
+      const newFormulas = incomingFormulas.filter((f) => !existingFormulaIds.has(f.id));
+      const updatedFormulas = customFormulas.map((f) => {
+        const incoming = incomingFormulas.find((nf) => nf.id === f.id);
+        return incoming || f;
+      });
+
+      onRestoreData(
+        [...newPatients, ...updatedPatients],
+        [...newVisits, ...updatedVisits],
+        [...newFormulas, ...updatedFormulas]
+      );
     }
 
     setSuccessMsg(
-      `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案及 ${result.imageCount} 张诊疗图片！`
+      `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案、${incomingFormulas.length} 首自拟/导入方剂及 ${result.imageCount} 张图片！`
     );
     setTimeout(() => onClose(), 1600);
   };
@@ -190,10 +220,23 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     }
   };
 
+  const decodeTextBuffer = (buffer: ArrayBuffer): string => {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+    } catch {
+      try {
+        return new TextDecoder('gb18030').decode(buffer);
+      } catch {
+        return new TextDecoder('utf-8').decode(buffer);
+      }
+    }
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMsg('');
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
     setSelectedFileName(file.name);
     const ext = file.name.split('.').pop()?.toLowerCase() || '';
 
@@ -202,7 +245,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
         const parsed = await parseBinaryFileImport(file);
         setPendingBinaryResult(parsed);
         setImportText(
-          `[已读取二进制文件: ${file.name}]\n解析出 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案、${parsed.imageCount} 张随附诊疗图片。请点击下方按钮确认导入。`
+          `[已读取文件: ${file.name}]\n解析出 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案、${parsed.customFormulas?.length || 0} 首方剂、${parsed.imageCount} 张随附图片。请点击下方按钮确认导入。`
         );
       } catch (err) {
         console.error(err);
@@ -211,13 +254,19 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       return;
     }
 
-    setPendingBinaryResult(null);
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = (event.target?.result as string) || '';
-      setImportText(content);
-    };
-    reader.readAsText(file);
+    try {
+      const buffer = await file.arrayBuffer();
+      const content = decodeTextBuffer(buffer);
+      const parsed = parseTextImport(content, file.name);
+      setPendingBinaryResult(parsed);
+      setImportText(
+        `[已读取文件: ${file.name}（${parsed.sourceFormat}）]\n解析出 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案、${parsed.customFormulas?.length || 0} 首方剂、${parsed.imageCount} 张随附图片。请点击下方按钮确认导入。`
+      );
+    } catch (err) {
+      console.error(err);
+      setPendingBinaryResult(null);
+      setErrorMsg(`读取 ${ext ? ext.toUpperCase() : '文本'} 文件失败，请确认编码或文件是否损坏。`);
+    }
   };
 
   return (
@@ -252,19 +301,19 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
           {/* Export Section (All 7 Formats with Images) */}
           <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-bold text-slate-800 text-sm">1. 多格式一键导出（文字 + 诊疗图片同步打包）</h4>
+              <h4 className="font-bold text-slate-800 text-sm">1. 多格式一键导出（文字 + 图片 + 自拟/导入方剂同步打包）</h4>
               <span className="inline-flex items-center text-[11px] bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full font-semibold">
                 <ImageIcon className="w-3 h-3 mr-1" />
-                当前共 {totalImagesCount} 张图片将随文档导出
+                当前含 {customFormulas.length} 首方剂 / {totalImagesCount} 张图片
               </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              以下任意格式均会将患者档案、诊疗记录及处方用药（含图片）完整导出（共 3 大板块）：
+              以下任意格式均会将患者档案、诊疗记录、处方用药与自拟/导入方剂（含文字与图片）完整导出：
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToJson(patients, visits))}
+                onClick={() => runSyncExport(() => exportToJson(patients, visits, undefined, customFormulas))}
                 className="bg-emerald-700 hover:bg-emerald-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileCode className="w-3.5 h-3.5 shrink-0" />
@@ -290,7 +339,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToXlsx(patients, visits))}
+                onClick={() => runSyncExport(() => exportToXlsx(patients, visits, undefined, customFormulas))}
                 className="bg-green-700 hover:bg-green-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
@@ -298,7 +347,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToCsv(patients, visits))}
+                onClick={() => runSyncExport(() => exportToCsv(patients, visits, undefined, customFormulas))}
                 className="bg-amber-700 hover:bg-amber-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
@@ -306,7 +355,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToMd(patients, visits))}
+                onClick={() => runSyncExport(() => exportToMd(patients, visits, undefined, customFormulas))}
                 className="bg-teal-700 hover:bg-teal-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileText className="w-3.5 h-3.5 shrink-0" />
@@ -314,7 +363,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToTxt(patients, visits))}
+                onClick={() => runSyncExport(() => exportToTxt(patients, visits, undefined, customFormulas))}
                 className="bg-slate-700 hover:bg-slate-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileText className="w-3.5 h-3.5 shrink-0" />
@@ -322,7 +371,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToHtml(patients, visits))}
+                onClick={() => runSyncExport(() => exportToHtml(patients, visits, undefined, customFormulas))}
                 className="bg-indigo-700 hover:bg-indigo-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <Globe className="w-3.5 h-3.5 shrink-0" />
@@ -445,7 +494,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
 
             <input
               type="file"
-              accept=".json,.txt,.md,.doc,.docx,.xlsx,.xls,.csv,.html,.htm"
+              accept=".json,.txt,.md,.doc,.docx,.xlsx,.xls,.csv,.html,.htm,text/plain,text/csv,application/json"
               onChange={handleFileUpload}
               className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 cursor-pointer"
             />
@@ -480,7 +529,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                 解析成功（格式：<strong className="text-emerald-800">{pendingImportResult.sourceFormat}</strong>）：
               </p>
               <p>
-                • 患者：<strong>{pendingImportResult.patients.length}</strong> 位｜医案：<strong>{pendingImportResult.visits.length}</strong> 条｜图片：<strong>{pendingImportResult.imageCount}</strong> 张
+                • 患者：<strong>{pendingImportResult.patients.length}</strong> 位｜医案：<strong>{pendingImportResult.visits.length}</strong> 条｜方剂：<strong>{pendingImportResult.customFormulas?.length || 0}</strong> 首｜图片：<strong>{pendingImportResult.imageCount}</strong> 张
               </p>
               <p>
                 确认以「<strong className={importMode === 'replace' ? 'text-amber-700' : 'text-emerald-800'}>

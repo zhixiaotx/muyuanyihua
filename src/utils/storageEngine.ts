@@ -1,5 +1,6 @@
 import {
   CloudSyncConfig,
+  FormulaTemplate,
   LocalSnapshot,
   Patient,
   SyncLogEntry,
@@ -8,18 +9,21 @@ import {
 } from '../types';
 import { INITIAL_PATIENTS, INITIAL_VISITS } from '../mockData';
 import { normalizeVisitRecord, toCleanExportVisit } from './exportImport';
+import { countFormulaImages, normalizeFormulaTemplate } from './formulaImport';
 
 const DB_NAME = 'muyuan_ehr_db_v2';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORE_PATIENTS = 'patients';
 const STORE_VISITS = 'visits';
 const STORE_TOMBSTONES = 'tombstones';
 const STORE_SNAPSHOTS = 'snapshots';
 const STORE_META = 'meta';
+const STORE_CUSTOM_FORMULAS = 'custom_formulas';
 
 const LEGACY_PATIENTS_KEY = 'muyuan_patients_v1';
 const LEGACY_VISITS_KEY = 'muyuan_visits_v1';
+const LEGACY_CUSTOM_FORMULAS_KEY = 'muyuan_custom_formulas_v1';
 const LEGACY_SYNC_CONFIG_KEY = 'muyuan_sync_config_v1';
 
 const MAX_SNAPSHOTS = 15;
@@ -28,6 +32,7 @@ const MAX_SYNC_LOGS = 40;
 export interface DatabaseLoadResult {
   patients: Patient[];
   visits: VisitRecord[];
+  customFormulas: FormulaTemplate[];
   tombstones: TombstoneRecord[];
   engine: 'indexeddb' | 'localstorage';
 }
@@ -36,6 +41,7 @@ export interface StorageStats {
   engine: 'indexeddb' | 'localstorage';
   patientCount: number;
   visitCount: number;
+  formulaCount: number;
   imageCount: number;
   tombstoneCount: number;
   snapshotCount: number;
@@ -117,6 +123,9 @@ const openDatabase = (): Promise<IDBDatabase> => {
         }
         if (!db.objectStoreNames.contains(STORE_META)) {
           db.createObjectStore(STORE_META, { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains(STORE_CUSTOM_FORMULAS)) {
+          db.createObjectStore(STORE_CUSTOM_FORMULAS, { keyPath: 'id' });
         }
       };
 
@@ -219,18 +228,24 @@ const normalizeVisits = (list: VisitRecord[], fallbackTime: number): VisitRecord
 const safeReadLegacyLocalStorage = (): {
   patients: Patient[] | null;
   visits: VisitRecord[] | null;
+  customFormulas: FormulaTemplate[] | null;
 } => {
   try {
     const rawP = localStorage.getItem(LEGACY_PATIENTS_KEY);
     const rawV = localStorage.getItem(LEGACY_VISITS_KEY);
+    const rawF = localStorage.getItem(LEGACY_CUSTOM_FORMULAS_KEY);
     const patients = rawP ? (JSON.parse(rawP) as Patient[]) : null;
     const visits = rawV ? (JSON.parse(rawV) as VisitRecord[]) : null;
+    const customFormulas = rawF ? (JSON.parse(rawF) as FormulaTemplate[]) : null;
     return {
       patients: Array.isArray(patients) ? patients : null,
       visits: Array.isArray(visits) ? visits : null,
+      customFormulas: Array.isArray(customFormulas)
+        ? customFormulas.map((f, idx) => normalizeFormulaTemplate(f, idx))
+        : null,
     };
   } catch {
-    return { patients: null, visits: null };
+    return { patients: null, visits: null, customFormulas: null };
   }
 };
 
@@ -238,23 +253,37 @@ export const loadInitialDatabase = async (): Promise<DatabaseLoadResult> => {
   const now = Date.now();
   try {
     const db = await openDatabase();
-    const [migratedFlag, existingPatients, existingVisits, existingTombstones] = await Promise.all([
-      idbGetMeta<boolean>(db, 'migrated_v1'),
-      idbGetAll<Patient>(db, STORE_PATIENTS),
-      idbGetAll<VisitRecord>(db, STORE_VISITS),
-      idbGetAll<TombstoneRecord>(db, STORE_TOMBSTONES),
-    ]);
+    const hasFormulaStore = db.objectStoreNames.contains(STORE_CUSTOM_FORMULAS);
+    const [migratedFlag, existingPatients, existingVisits, existingTombstones, existingFormulas] =
+      await Promise.all([
+        idbGetMeta<boolean>(db, 'migrated_v1'),
+        idbGetAll<Patient>(db, STORE_PATIENTS),
+        idbGetAll<VisitRecord>(db, STORE_VISITS),
+        idbGetAll<TombstoneRecord>(db, STORE_TOMBSTONES),
+        hasFormulaStore
+          ? idbGetAll<FormulaTemplate>(db, STORE_CUSTOM_FORMULAS)
+          : Promise.resolve<FormulaTemplate[]>([]),
+      ]);
 
-    if (migratedFlag || existingPatients.length > 0 || existingVisits.length > 0) {
+    if (
+      migratedFlag ||
+      existingPatients.length > 0 ||
+      existingVisits.length > 0 ||
+      existingFormulas.length > 0
+    ) {
       const sortedPatients = [...existingPatients].sort(
         (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
       );
       const sortedVisits = existingVisits
         .map(normalizeVisitRecord)
         .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      const sortedFormulas = existingFormulas
+        .map((f, idx) => normalizeFormulaTemplate(f, idx))
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       return {
         patients: sortedPatients,
         visits: sortedVisits,
+        customFormulas: sortedFormulas,
         tombstones: existingTombstones,
         engine: 'indexeddb',
       };
@@ -264,6 +293,7 @@ export const loadInitialDatabase = async (): Promise<DatabaseLoadResult> => {
     const legacy = safeReadLegacyLocalStorage();
     const seedPatients = normalizePatients(legacy.patients || INITIAL_PATIENTS, now);
     const seedVisits = normalizeVisits(legacy.visits || INITIAL_VISITS, now);
+    const seedFormulas = legacy.customFormulas || [];
 
     await enqueueWrite(() =>
       idbReplaceStoreItems(
@@ -272,6 +302,7 @@ export const loadInitialDatabase = async (): Promise<DatabaseLoadResult> => {
           { name: STORE_PATIENTS, items: seedPatients },
           { name: STORE_VISITS, items: seedVisits },
           { name: STORE_TOMBSTONES, items: [] },
+          ...(hasFormulaStore ? [{ name: STORE_CUSTOM_FORMULAS, items: seedFormulas }] : []),
         ],
         [{ key: 'migrated_v1', value: true }]
       )
@@ -280,6 +311,7 @@ export const loadInitialDatabase = async (): Promise<DatabaseLoadResult> => {
     return {
       patients: seedPatients,
       visits: seedVisits,
+      customFormulas: seedFormulas,
       tombstones: [],
       engine: 'indexeddb',
     };
@@ -289,6 +321,7 @@ export const loadInitialDatabase = async (): Promise<DatabaseLoadResult> => {
     return {
       patients: normalizePatients(legacy.patients || INITIAL_PATIENTS, now),
       visits: normalizeVisits(legacy.visits || INITIAL_VISITS, now),
+      customFormulas: legacy.customFormulas || [],
       tombstones: [],
       engine: 'localstorage',
     };
@@ -298,15 +331,18 @@ export const loadInitialDatabase = async (): Promise<DatabaseLoadResult> => {
 export const saveDatabaseState = async (
   patients: Patient[],
   visits: VisitRecord[],
-  tombstones: TombstoneRecord[]
+  tombstones: TombstoneRecord[],
+  customFormulas: FormulaTemplate[] = []
 ): Promise<void> => {
   // Prune tombstones older than 90 days to keep metadata compact
   const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
   const prunedTombstones = tombstones.filter((t) => t.deletedAt >= cutoff);
 
   const normalizedVisits = visits.map(normalizeVisitRecord);
+  const normalizedFormulas = customFormulas.map((f, idx) => normalizeFormulaTemplate(f, idx));
   try {
     const db = await openDatabase();
+    const hasFormulaStore = db.objectStoreNames.contains(STORE_CUSTOM_FORMULAS);
     await enqueueWrite(() =>
       idbReplaceStoreItems(
         db,
@@ -314,6 +350,7 @@ export const saveDatabaseState = async (
           { name: STORE_PATIENTS, items: patients },
           { name: STORE_VISITS, items: normalizedVisits },
           { name: STORE_TOMBSTONES, items: prunedTombstones },
+          ...(hasFormulaStore ? [{ name: STORE_CUSTOM_FORMULAS, items: normalizedFormulas }] : []),
         ],
         [{ key: 'migrated_v1', value: true }]
       )
@@ -326,9 +363,11 @@ export const saveDatabaseState = async (
   try {
     const pJson = JSON.stringify(patients);
     const vJson = JSON.stringify(normalizedVisits);
-    if (pJson.length + vJson.length < 3_500_000) {
+    const fJson = JSON.stringify(normalizedFormulas);
+    if (pJson.length + vJson.length + fJson.length < 3_500_000) {
       localStorage.setItem(LEGACY_PATIENTS_KEY, pJson);
       localStorage.setItem(LEGACY_VISITS_KEY, vJson);
+      localStorage.setItem(LEGACY_CUSTOM_FORMULAS_KEY, fJson);
     }
   } catch {
     // Expected when storing many HD images; IndexedDB holds full data safely
@@ -419,15 +458,18 @@ export const createLocalSnapshot = async (
   reason: string,
   patients: Patient[],
   visits: VisitRecord[],
-  tombstones: TombstoneRecord[]
+  tombstones: TombstoneRecord[],
+  customFormulas: FormulaTemplate[] = []
 ): Promise<LocalSnapshot | null> => {
   const normalizedVisits = visits.map(normalizeVisitRecord);
   const cleanVisits = normalizedVisits.map(toCleanExportVisit);
+  const normalizedFormulas = customFormulas.map((f, idx) => normalizeFormulaTemplate(f, idx));
   const payloadJson = JSON.stringify({
-    version: 3,
+    version: 4,
     createdAt: Date.now(),
     patients,
     visits: cleanVisits,
+    customFormulas: normalizedFormulas,
     tombstones,
   });
 
@@ -437,7 +479,10 @@ export const createLocalSnapshot = async (
     reason,
     patientCount: patients.length,
     visitCount: normalizedVisits.length,
-    imageCount: normalizedVisits.reduce((sum, v) => sum + (v.images?.length || 0), 0),
+    formulaCount: normalizedFormulas.length,
+    imageCount:
+      normalizedVisits.reduce((sum, v) => sum + (v.images?.length || 0), 0) +
+      countFormulaImages(normalizedFormulas),
     sizeBytes: new Blob([payloadJson]).size,
     payloadJson,
   };
@@ -487,11 +532,14 @@ export const deleteLocalSnapshot = async (snapshotId: string): Promise<LocalSnap
 export const getStorageStats = async (
   patients: Patient[],
   visits: VisitRecord[],
-  tombstones: TombstoneRecord[]
+  tombstones: TombstoneRecord[],
+  customFormulas: FormulaTemplate[] = []
 ): Promise<StorageStats> => {
-  const payloadJson = JSON.stringify({ patients, visits, tombstones });
+  const payloadJson = JSON.stringify({ patients, visits, customFormulas, tombstones });
   const payloadBytes = new Blob([payloadJson]).size;
-  const imageCount = visits.reduce((sum, v) => sum + (v.images?.length || 0), 0);
+  const imageCount =
+    visits.reduce((sum, v) => sum + (v.images?.length || 0), 0) +
+    countFormulaImages(customFormulas);
 
   let engine: 'indexeddb' | 'localstorage' = 'indexeddb';
   let snapshotCount = 0;
@@ -521,6 +569,7 @@ export const getStorageStats = async (
     engine,
     patientCount: patients.length,
     visitCount: visits.length,
+    formulaCount: customFormulas.length,
     imageCount,
     tombstoneCount: tombstones.length,
     snapshotCount,
