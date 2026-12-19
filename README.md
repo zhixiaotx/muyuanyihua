@@ -19,7 +19,7 @@
 │   └── merge_all_formulas.py     # 【经典方剂去重清洗合并脚本】自动解析 /data 下 8 份《伤寒论》《金匮要略》原始 JSON，统一异体字与别名、合并补充字段、按原方提取药味剂量并生成总 JSON 与前端库 `src/data/classicFormulas.json`。
 ├── .github/
 │   └── workflows/
-│       └── deploy.yml            # 【GitHub Actions 自动化流水线】CI/CD 构建脚本：代码推送到 main/master 分支时，自动递增版本号（如 v1.0.1 → v1.0.2）并生成升级日志，打包推送前端至 gh-pages 分支部署网页端，同时自动打包 Windows x32/x64 桌面压缩包（含应用图标与一键启动脚本）及注入原生应用图标的 Android APK 并直接发布到仓库右侧的 GitHub Releases。
+│       └── deploy.yml            # 【GitHub Actions 自动化流水线】CI/CD 构建脚本：代码推送到 main/master 分支时，自动递增版本号（如 v1.0.1 → v1.0.2）并生成升级日志，打包推送前端至 gh-pages 分支部署网页端，同时自动打包 Windows x32/x64 桌面压缩包（含应用图标与一键启动脚本）及注入原生应用图标、支持固定正式签名与 Google Maven Central 镜像防 429 重试的 Android APK 并直接发布到仓库右侧的 GitHub Releases。
 ├── assets/
 │   └── android/
 │       └── mipmap-*/             # 【Android 原生应用桌面图标集】48px–192px（mdpi 到 xxxhdpi）五套标准分辨率的“沐源医话”翡翠金葫芦草药桌面图标（ic_launcher.png / ic_launcher_round.png / ic_launcher_foreground.png），在 CI 编译 APK 时自动写入安卓工程。
@@ -173,31 +173,45 @@
   3. **三段式自由图文混排**：看诊页“四诊与病情”、“舌苔照片 / 患者面象 / 病情 / 医院化验单 / 检查报告图片”、“处方与医嘱”三大区域均支持同时录入文字与**批量多选上传图片 / 现场拍照**（自动高清压缩并存入大容量 IndexedDB）。
   4. **APK 原生八大格式导出与系统分享**：点击导出 `JSON / TXT / MD / DOC / DOCX / XLSX / CSV / HTML` 后，安卓端自动写入手机 `文档 (Documents) / 沐源医话/` 目录，并可一键通过系统原生分享弹窗发送到微信、WPS 或文件管理器。
   5. **WebDAV / S3 云端加密同步**：点击顶部 **“云同步”**，可绑定坚果云、Alist、Nextcloud、NAS 或 MinIO / Cloudflare R2 / 阿里云 OSS，支持启动自动同步、保存自动同步与 **AES-256-GCM 端到端加密**，并自动维护本机恢复快照。
-- **🔐 Android 固定正式签名配置（必看！解决覆盖安装冲突、升级不丢数据）**：
+- **🔐 Android 固定正式签名配置（小白 5 步搞定！解决覆盖安装冲突、升级不丢数据）**：
   - **为什么会出现「应用未安装：软件包与现有软件包存在冲突 / 安装包的开发者签名有异常」？**
     因为旧版 GitHub Actions 每次打包都在全新虚拟机上执行 `assembleDebug`，会自动生成一个**随机临时的 `debug.keystore`**，导致新版和旧版签名不同，安卓系统会强制拒绝覆盖安装。
-  - **永久解决方案（只需操作一次）**：
-    1. 在自己电脑上生成一次固定正式签名文件 `release.jks`（**务必离线备份好，且切勿上传到 GitHub 仓库**）：
-       ```bash
-       keytool -genkeypair -v -keystore release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias muyuan
-       ```
-    2. 将 `release.jks` 转换为 Base64 字符串：
-       - **macOS / Linux**：
-         ```bash
-         base64 -w 0 release.jks
-         ```
-       - **Windows PowerShell**：
-         ```powershell
-         [Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks"))
-         ```
-    3. 打开 GitHub 仓库的 **Settings → Secrets and variables → Actions → New repository secret**，添加以下 **4 个 Secrets**：
-       - `ANDROID_KEYSTORE_BASE64`：上一步生成的完整 Base64 文本（不要带多余换行或空格）
-       - `ANDROID_KEYSTORE_PASSWORD`：生成时设置的签名库密码
-       - `ANDROID_KEY_ALIAS`：密钥别名（上面命令里为 `muyuan`）
-       - `ANDROID_KEY_PASSWORD`：密钥密码
-    4. 重新推送代码或手动运行 Actions：流水线检测到上述 4 个 Secrets 后会自动构建 **固定正式签名 Release APK**（构建完成后自动清理临时 `release.jks`）；若未配置 Secrets，会在 Actions 中发出黄色警告并暂时回退到临时 debug 签名。
-  - **⚠️ 首次切换提醒（仅一次）**：
-    因为安卓系统要求签名一致才能覆盖安装，从“旧的临时 debug 签名版”第一次切换到“固定正式签名版”时，请先在软件内「数据备份」导出 JSON 备份，安装一次正式签名包后导入备份；**自此以后所有新版本均可直接覆盖安装，保留全部本地数据，不再出现签名冲突！**
+  - **第 1 步：确认电脑有 `keytool` 工具**
+    打开终端（Windows 按 `Win` 键搜 **PowerShell**；Mac 按 `Cmd + 空格` 搜 **终端**），输入 `keytool` 回车。若提示找不到命令，请先安装 **JDK 21**（如 `Temurin JDK 21`，一路点下一步）并重开终端。
+  - **第 2 步：生成固定签名文件 `release.jks`（只需做一次，务必离线备份，切勿上传到 GitHub 仓库）**
+    ```bash
+    keytool -genkeypair -v -keystore release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias muyuan
+    ```
+    - 提示输入密钥库口令时，设置一个纯字母+数字且好记的密码（输入时屏幕不显示星号属正常现象），再输一遍确认。
+    - 名字/组织/城市等可随便填或直接回车，最后输入 `y` 确认；询问 `<muyuan>` 的密钥口令时**直接按回车**（与签名库密码保持一致）。
+    - 生成后立刻把 `release.jks` 备份到 U盘/网盘，并牢记密码！
+  - **第 3 步：将 `release.jks` 转成单行 Base64 文本（直接复制进剪贴板）**
+    - **Windows PowerShell**：
+      ```powershell
+      [Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks")) | Set-Clipboard
+      ```
+    - **macOS**：
+      ```bash
+      base64 -i release.jks | tr -d '\n' | pbcopy
+      ```
+    - **Linux**：
+      ```bash
+      base64 -w 0 release.jks
+      ```
+  - **第 4 步：在 GitHub 仓库填写 4 个 Secrets（Name 必须全大写且一字不差）**
+    打开仓库 **Settings → Secrets and variables → Actions → New repository secret**，分 4 次添加：
+
+    | Name（名称） | Secret（填写内容） |
+    | :--- | :--- |
+    | `ANDROID_KEYSTORE_BASE64` | 粘贴第 3 步得到的完整单行 Base64 文本（无多余换行/空格） |
+    | `ANDROID_KEYSTORE_PASSWORD` | 第 2 步设置的密码 |
+    | `ANDROID_KEY_ALIAS` | `muyuan` |
+    | `ANDROID_KEY_PASSWORD` | 同上密码（第 2 步按了回车则填相同密码） |
+
+  - **第 5 步：重新打包并完成「唯一一次」切换安装**
+    1. 先在旧版手机 App 内点击「数据备份 / 多端备份」导出 **JSON 备份**；
+    2. 在 GitHub 仓库 **Actions** 中手动点击 **Run workflow** 或推送一次代码，流水线检测到上述 4 个 Secrets 后会自动构建 **固定正式签名 Release APK**（构建结束自动销毁临时 `release.jks`；若未配置会发出黄色警告并暂时回退到临时 debug 签名）；
+    3. 下载新版 `.apk` → 卸载旧的临时签名版 → 安装新版正式签名 APK → 导入刚才的 JSON 备份。**此后所有新版本均可直接覆盖安装，保留全部本地数据，不再出现签名冲突！**
 
 ### 4. 坚果云 (Jianguoyun) WebDAV 云端同步超详细配置步骤（小白2分钟搞定）
 为了让医生在诊室电脑、随身出诊手机或平板之间无缝同步医案，推荐使用坚果云 WebDAV：
@@ -240,7 +254,8 @@
    - 自动写入 `.nojekyll` 并通过原生 Git 提交将 `dist/` 内容直接推送至仓库的 **`gh-pages` 分支**。
 3. **自动打包 Windows / Android 并生成升级日志直发 GitHub Releases**：
    - 自动在 Windows 虚拟环境中打包生成带版本号的 `muyuan-yihua-v1.0.x-windows-x64-portable.zip` 与 `muyuan-yihua-v1.0.x-windows-x32-portable.zip`。
-   - 自动拉取 Android SDK 并利用 Capacitor + Gradle 构建版本化的 Android 原生 APK（`muyuan-yihua-v1.0.x-android.apk`）：当仓库配置了 4 个固定签名 Secrets 时，自动使用 `release.jks` 签名打包 `assembleRelease`（确保后续版本可无损覆盖安装不丢数据），并在 `always()` 步骤中立即销毁临时密钥文件。
+   - 自动拉取 Android SDK 并通过 `~/.gradle/init.d/maven-mirrors.gradle` 将 `repo.maven.apache.org` 原地改写为 **Google 官方 Maven Central GCS 镜像**（保留原仓库作为备用兜底，并带 `--max-workers=2` 与最多 3 次自动退避重试，彻底规避 GitHub 共享 IP 触发 HTTP 429 限流）。
+   - 利用 Capacitor + Gradle 构建版本化的 Android 原生 APK（`muyuan-yihua-v1.0.x-android.apk`）：当仓库配置了 4 个固定签名 Secrets 时，自动使用 `release.jks` 签名打包 `assembleRelease`（确保后续版本可无损覆盖安装不丢数据），并在 `always()` 步骤中立即销毁临时密钥文件。
    - 打包完成后无需手动打 Tag，流水线会自动汇总两次发布间的提交记录生成中文**升级更新日志（Release Notes）**，自动创建版本 Tag 并将 Windows 压缩包与 Android APK 直接上传发布到仓库右侧的 **Releases** 栏目供用户直接下载！
 
 ---
@@ -533,6 +548,23 @@
 ### 坑 34：DOCX 导出的未索引文件与云端多设备删除自拟方“幽灵复活”
 - **现象**：往 `.docx` ZIP 包里塞入未在 `[Content_Types].xml` 注册的自定义 JSON 文件会导致部分版本的 Word/WPS 提示文件损坏；删除自拟方后与其他设备云同步若无墓碑标记，老设备会把它重新拉回。
 - **避坑解法**：DOCX 严格写入标准 OOXML 标题、段落（`[自拟方剂] 方名：...｜分类：...｜来源：...｜方剂ID：...`）与 `ImageRun` 图片，导入时从段落关系中直接还原方剂图文；云同步与本地存储为被删方剂写入 `entityType: 'formula'`、`id: 'formula:<id>'` 删除墓碑，并通过 `updatedAt` 毫秒级时间戳 LWW 增量合并彻底杜绝幽灵复活。
+
+### 坑 35：`.github/workflows/deploy.yml` 第 221 行报 `You have an error in your yaml syntax`
+- **现象**：在 `run: |` 多行脚本里嵌入了未按 YAML 块级缩进对齐的多行 JS 模板字符串（`signingBlock`），导致 YAML 解析器在遇到 `release {` 时误以为代码块已结束并直接报错失败。
+- **避坑解法**：将多行模板字符串改为严格缩进在 `run: |` 代码块内部的数组拼接写法（`[...].join("\n")`），确保每一行非空内容的缩进都严格大于 `run:` 的缩进层级。
+
+### 坑 36：GitHub Actions 构建安卓 APK 报 `429 Too Many Requests`（Maven Central 限流）
+- **现象**：已成功识别固定签名 Secrets，但 Gradle 在解析 `kotlin-stdlib`、`guava`、`asm` 等依赖时从 `https://repo.maven.apache.org/maven2/...` 批量收到 HTTP `429 Too Many Requests`，构建 12 秒即退出。
+- **避坑解法**：在 `.github/workflows/deploy.yml` 中新增 `Configure Gradle Maven Central Mirrors (Avoid HTTP 429)` 步骤，生成 `~/.gradle/init.d/maven-mirrors.gradle` 初始化脚本，在 `settingsEvaluated` 与 `gradle.allprojects` 中使用全限定类 `org.gradle.api.artifacts.repositories.MavenArtifactRepository` 将 `repo.maven.apache.org` 原地改写为 **Google 官方 Maven Central GCS 镜像**（`https://maven-central.storage-download.googleapis.com/maven2/`），保留 `MavenCentralFallback` 备用兜底，并为 `./gradlew` 增加 `--max-workers=2`、60s 超时与最多 3 次自动退避重试（15s / 30s）。
+
+### 坑 37：自拟方 TXT 混合分隔符、空格分隔药味拆解及 XLSX `患者备注` 列遗漏
+- **现象**：1) 多方 TXT 同时混用 `[自拟方剂]` 与 `---` 分隔线时两首方剂会被误合为一方；2) 输入 `甘草 12g 黄芩 9g` 等空格分隔处方时被当成一味药；3) 导出 Excel (`.xlsx`) 的 `医案明细` 工作表缺少独立的 `患者备注` 列，往返导入后备注变空。
+- **避坑解法**：在 `src/utils/formulaImport.ts` 中对按 `[自拟方剂]`/`【方名】` 切分后的区块再次按 `---`/`===` 二次切分，并增强 `parseHerbComposition` 支持拆解多组空格分隔的“药名+剂量”；同时在 `src/utils/exportImport.ts` 中为 XLSX `医案明细` 补全 `患者备注` 列并在导入时优先读取 `患者备注`。
+
+### 坑 38：开发预览环境控制台出现 `createWebSocketModuleRunnerTransport@.../@vite/client` 报错
+- **现象**：预览页面控制台偶发 Vite dev client 的 WebSocket 连接失败堆栈。
+- **原因**：云端开发预览环境按设计禁用了 HMR 热更新 WebSocket（`DISABLE_HMR=true`），并非业务代码错误，也不会影响打包或正式部署运行。
+- **避坑解法**：无需修改 `vite.config.ts`，确认构建与 `tsc --noEmit` 通过后直接忽略该提示即可。
 
 ---
 
