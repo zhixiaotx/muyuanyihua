@@ -195,6 +195,46 @@ jobs:
             sed -i 's/versionName "[^"]*"/versionName "${{ needs.prepare-version.outputs.version_number }}"/' android/app/build.gradle
           fi
 
+      - name: Configure Gradle Maven Central Mirrors (Avoid HTTP 429)
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const initFile = path.join(process.env.HOME, ".gradle", "init.d", "maven-mirrors.gradle");
+            const content = [
+              "def gcsMirror = \"https://maven-central.storage-download.googleapis.com/maven2/\"",
+              "def patchRepos = { repos ->",
+              "    if (repos == null) return",
+              "    repos.all { repo ->",
+              "        if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {",
+              "            def u = repo.url.toString()",
+              "            if (repo.name != \"MavenCentralFallback\" && (u.contains(\"repo.maven.apache.org\") || u.contains(\"repo1.maven.org\"))) {",
+              "                repo.setUrl(gcsMirror)",
+              "            }",
+              "        }",
+              "    }",
+              "    if (repos.findByName(\"MavenCentralFallback\") == null) {",
+              "        repos.maven {",
+              "            name = \"MavenCentralFallback\"",
+              "            url = \"https://repo.maven.apache.org/maven2/\"",
+              "        }",
+              "    }",
+              "}",
+              "gradle.settingsEvaluated { settings ->",
+              "    try { patchRepos(settings.pluginManagement.repositories) } catch (ignored) {}",
+              "    try { patchRepos(settings.dependencyResolutionManagement.repositories) } catch (ignored) {}",
+              "}",
+              "gradle.allprojects { proj ->",
+              "    try { patchRepos(proj.buildscript.repositories) } catch (ignored) {}",
+              "    try { patchRepos(proj.repositories) } catch (ignored) {}",
+              "}",
+              ""
+            ].join("\n");
+            fs.writeFileSync(initFile, content, "utf8");
+            console.log("Wrote Gradle mirror init script:", initFile);
+          '
+
       - name: Build Android APK (Fixed Release Keystore when Secrets Configured)
         id: build_apk
         env:
@@ -205,6 +245,25 @@ jobs:
         run: |
           VERSION="${{ needs.prepare-version.outputs.version }}"
           mkdir -p release_android
+
+          run_gradle_with_retry() {
+            local task="$1"
+            local attempt=1
+            local max_attempts=3
+            while [ "$attempt" -le "$max_attempts" ]; do
+              echo "Running ./gradlew ${task} (attempt ${attempt}/${max_attempts})..."
+              if ./gradlew "${task}" --max-workers=2 -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000; then
+                return 0
+              fi
+              if [ "$attempt" -lt "$max_attempts" ]; then
+                local wait_sec=$((attempt * 15))
+                echo "Gradle failed (attempt ${attempt}). Waiting ${wait_sec}s before retry..."
+                sleep "$wait_sec"
+              fi
+              attempt=$((attempt + 1))
+            done
+            return 1
+          }
 
           if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
             echo "Detected persistent Android signing secrets. Building signed Release APK..."
@@ -251,7 +310,7 @@ jobs:
 
             cd android
             chmod +x gradlew
-            ./gradlew assembleRelease
+            run_gradle_with_retry assembleRelease
             cd ..
             cp android/app/build/outputs/apk/release/app-release.apk "release_android/muyuan-yihua-${VERSION}-android.apk"
             echo "signed_release=true" >> "$GITHUB_OUTPUT"
@@ -259,7 +318,7 @@ jobs:
             echo "::warning::未检测到固定签名 Secrets（ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD）。当前将使用临时 debug 签名打包，后续版本覆盖安装可能会提示签名冲突！请在仓库 Settings -> Secrets and variables -> Actions 中配置固定签名。"
             cd android
             chmod +x gradlew
-            ./gradlew assembleDebug
+            run_gradle_with_retry assembleDebug
             cd ..
             cp android/app/build/outputs/apk/debug/app-debug.apk "release_android/muyuan-yihua-${VERSION}-android.apk"
             echo "signed_release=false" >> "$GITHUB_OUTPUT"
