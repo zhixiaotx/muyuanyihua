@@ -467,7 +467,7 @@ fn storage_run_batch(
     state: State<'_, Mutex<NativeDbState>>,
     statements: Vec<SqlStatementInput>,
 ) -> Result<(), String> {
-    let mut guard = state.lock().map_err(|e| e.to_string())?;
+    let guard = state.lock().map_err(|e| e.to_string())?;
     let tx = guard
         .conn
         .unchecked_transaction()
