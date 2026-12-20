@@ -67,6 +67,7 @@ html, body, #root, * {
   }
 
   body.muyuan-printing-modal .print-modal-card {
+    height: auto !important;
     max-height: none !important;
     max-width: none !important;
     width: 100% !important;

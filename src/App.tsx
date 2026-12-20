@@ -24,6 +24,7 @@ import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { AIAssistantModal } from './components/AIAssistantModal';
+import { ImportProgressBanner } from './components/ImportProgressBanner';
 import {
   createLocalSnapshot,
   getDefaultSyncConfig,
@@ -84,6 +85,11 @@ export default function App() {
   );
   const [tombstones, setTombstones] = useState<TombstoneRecord[]>([]);
   const [isDbHydrated, setIsDbHydrated] = useState(false);
+  const [migrationBanner, setMigrationBanner] = useState<{
+    active: boolean;
+    pct: number;
+    msg: string;
+  }>({ active: false, pct: 0, msg: '' });
 
   const allFormulas = useMemo(
     () => [...customFormulas, ...COMMON_FORMULAS],
@@ -96,14 +102,33 @@ export default function App() {
   const autoSaveTimerRef = useRef<number | null>(null);
   const launchSyncedRef = useRef(false);
 
-  // Hydrate full dataset & sync configuration from IndexedDB (with one-time migration from localStorage)
+  // Prevent accidentally closing tab while IndexedDB -> SQLite image migration is running
+  useEffect(() => {
+    if (!migrationBanner.active) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '正在将医案与图片升级迁移至 SQLite 存储引擎，请勿关闭页面！';
+      return e.returnValue;
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [migrationBanner.active]);
+
+  // Hydrate full dataset & sync configuration from active storage adapter (SQLite+OPFS / Native / IndexedDB fallback)
   useEffect(() => {
     let active = true;
     (async () => {
-      const [dbData, loadedSyncConfig] = await Promise.all([
-        loadInitialDatabase(),
-        loadCloudSyncConfig(),
-      ]);
+      const dbData = await loadInitialDatabase({
+        onMigrationProgress: (pct, msg) => {
+          if (!active) return;
+          setMigrationBanner({
+            active: pct < 100,
+            pct,
+            msg,
+          });
+        },
+      });
+      const loadedSyncConfig = await loadCloudSyncConfig();
       if (!active) return;
 
       isApplyingRemoteRef.current = true;
@@ -115,6 +140,7 @@ export default function App() {
       if (loadedSyncConfig.lastSyncAt) {
         setSyncStatus({ state: 'idle', lastSyncAt: loadedSyncConfig.lastSyncAt });
       }
+      setMigrationBanner((prev) => (prev.active ? { active: false, pct: 100, msg: '' } : prev));
       setIsDbHydrated(true);
       window.setTimeout(() => {
         isApplyingRemoteRef.current = false;
@@ -125,7 +151,7 @@ export default function App() {
     };
   }, []);
 
-  // Persist every dataset mutation to IndexedDB safely once hydrated
+  // Persist every dataset mutation safely once hydrated
   useEffect(() => {
     if (!isDbHydrated) return;
     saveDatabaseState(patients, visits, tombstones, customFormulas);
@@ -445,7 +471,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col font-sans text-slate-900 w-full max-w-[100vw] overflow-x-hidden">
+    <div className="min-h-[100dvh] bg-slate-100 flex flex-col font-sans text-slate-900 w-full max-w-[100vw] overflow-x-hidden">
       <Navbar
         onOpenDeploymentGuide={() => setIsDeploymentOpen(true)}
         onOpenBackup={() => setIsBackupOpen(true)}
@@ -458,6 +484,19 @@ export default function App() {
       />
 
       <main className="flex-1 w-full max-w-full overflow-x-hidden">
+        {migrationBanner.active && (
+          <div className="max-w-4xl mx-auto px-3 sm:px-6 pt-3">
+            <ImportProgressBanner
+              status={{
+                phase: 'importing',
+                progress: migrationBanner.pct,
+                title: '正在将旧版 IndexedDB 医案与图片无损升级至 SQLite 存储引擎（请勿关闭页面）',
+                detail: migrationBanner.msg,
+              }}
+              showSteps={false}
+            />
+          </div>
+        )}
         {currentView === 'search' ? (
           <PatientSearch
             patients={patients}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { isTauri } from '@tauri-apps/api/core';
 import {
   X,
   Cloud,
@@ -32,6 +33,7 @@ import {
   VisitRecord,
 } from '../types';
 import {
+  clearLegacyIndexedDbStorage,
   clearSyncLogs,
   createLocalSnapshot,
   deleteLocalSnapshot,
@@ -114,6 +116,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   const [pendingRestoreSnapshot, setPendingRestoreSnapshot] = useState<LocalSnapshot | null>(null);
   const [pendingSyncConfirmMode, setPendingSyncConfirmMode] = useState<'push' | 'pull' | null>(null);
   const [pendingClearLogs, setPendingClearLogs] = useState(false);
+  const [pendingClearLegacyIdb, setPendingClearLegacyIdb] = useState(false);
   const [includeFormulasInSnapshotBackup, setIncludeFormulasInSnapshotBackup] = useState(true);
   const [includeFormulasInSnapshotRestore, setIncludeFormulasInSnapshotRestore] = useState(true);
   const [syncProgressStatus, setSyncProgressStatus] = useState<ImportStatusState>(IDLE_IMPORT_STATUS);
@@ -122,6 +125,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   const syncExportFormulasEnabled = draftConfig.syncExportCustomFormulas !== false;
   const syncImportFormulasEnabled = draftConfig.syncImportCustomFormulas !== false;
 
+  const isTauriApp = isTauri();
   const isNativeApk = Capacitor.isNativePlatform();
   const hasNativeWebDav = isNativeApk && Capacitor.isPluginAvailable('WebDavHttp');
 
@@ -150,7 +154,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
     await persistDraft(draftConfig);
     setFeedback({
       type: 'success',
-      title: '同步配置已保存至本机 IndexedDB',
+      title: '同步配置已保存至本机安全数据库',
       detail: draftConfig.e2eeEnabled
         ? '端到端加密已开启，上传云端前将在本地使用 AES-256-GCM 加密。'
         : '您可以立即点击“测试连接”或“立即双向同步”。',
@@ -326,13 +330,25 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
     setSyncLogs([]);
   };
 
+  const handleConfirmClearLegacyIdb = async () => {
+    const ok = await clearLegacyIndexedDbStorage();
+    await refreshDiagnostics();
+    setFeedback({
+      type: ok ? 'success' : 'error',
+      title: ok ? '已安全释放旧版 IndexedDB 冗余空间' : '清理旧版 IndexedDB 未完成',
+      detail: ok
+        ? '当前所有医案与图片均由新版 SQLite 引擎 + 独立去重图片资产目录承载。'
+        : '旧版数据库可能仍被其他标签页占用，请关闭多余标签页后再试。',
+    });
+  };
+
   const setProvider = (provider: SyncProvider) => {
     setDraftConfig((prev) => ({ ...prev, provider }));
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl sm:rounded-3xl max-w-3xl w-full shadow-2xl overflow-hidden border border-slate-200 max-h-[92vh] flex flex-col">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-stretch justify-stretch p-0 overflow-hidden">
+      <div className="bg-white rounded-none w-full h-[100dvh] max-w-none max-h-[100dvh] shadow-none overflow-hidden border-0 flex flex-col">
         {/* Header */}
         <div className="bg-emerald-900 text-white px-5 py-4 flex items-center justify-between gap-3 flex-shrink-0">
           <div className="flex items-center space-x-2.5 min-w-0">
@@ -438,11 +454,13 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                     </div>
                   </div>
                   <div className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                    {hasNativeWebDav
-                      ? '安卓原生 WebDAV/OkHttp 零跨域通道'
-                      : isNativeApk
-                        ? '安卓 APK 原生零跨域通道'
-                        : 'Web 标准安全请求模式'}
+                    {isTauriApp
+                      ? 'Tauri 原生存储与 HTTP 通道'
+                      : hasNativeWebDav
+                        ? '安卓原生 WebDAV/OkHttp 零跨域通道'
+                        : isNativeApk
+                          ? '安卓 APK 原生零跨域通道'
+                          : 'Web 标准安全请求模式'}
                   </div>
                 </div>
 
@@ -921,15 +939,34 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="border border-slate-200 rounded-2xl p-3.5 bg-slate-50">
                   <div className="text-[11px] text-slate-500">本地存储引擎</div>
-                  <div className="text-sm font-bold text-emerald-900 mt-1">
-                    {storageStats?.engine === 'indexeddb' ? 'IndexedDB 大容量库' : 'LocalStorage 兼容'}
+                  <div className="text-xs sm:text-sm font-bold text-emerald-900 mt-1 leading-snug">
+                    {storageStats?.engineLabel ||
+                      (storageStats?.engine === 'tauri-sqlite-desktop'
+                        ? 'Tauri 原生 SQLite + assets/ (PC)'
+                        : storageStats?.engine === 'tauri-sqlite-android'
+                          ? 'Tauri Mobile SQLite + 安卓私有目录'
+                          : storageStats?.engine === 'sqlite-opfs'
+                            ? 'SQLite-Wasm + OPFS'
+                            : storageStats?.engine === 'sqlite-capacitor'
+                              ? 'SQLite + 安卓私有目录'
+                              : storageStats?.engine === 'indexeddb'
+                                ? 'IndexedDB 大容量库'
+                                : 'LocalStorage 兼容')}
                   </div>
                 </div>
                 <div className="border border-slate-200 rounded-2xl p-3.5 bg-slate-50">
-                  <div className="text-[11px] text-slate-500">当前医案体量</div>
+                  <div className="text-[11px] text-slate-500">当前医案体量（含独立图片）</div>
                   <div className="text-sm font-bold text-slate-900 mt-1 tabular-nums">
                     {formatBytes(storageStats?.payloadBytes)}
                   </div>
+                  {typeof storageStats?.assetFileCount === 'number' && (
+                    <div className="text-[11px] text-emerald-700 mt-0.5 tabular-nums">
+                      assets/ {storageStats.assetFileCount} 个文件
+                      {storageStats.dedupSavedCount && storageStats.dedupSavedCount > 0
+                        ? `（去重省 ${storageStats.dedupSavedCount} 张）`
+                        : ''}
+                    </div>
+                  )}
                 </div>
                 <div className="border border-slate-200 rounded-2xl p-3.5 bg-slate-50">
                   <div className="text-[11px] text-slate-500">患者 / 医案 / 方剂 / 图片</div>
@@ -946,6 +983,28 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              {storageStats?.legacyIndexedDbExists &&
+                (storageStats.engine.startsWith('sqlite') ||
+                  storageStats.engine.startsWith('tauri-sqlite')) && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0 flex-1">
+                      <h4 className="font-bold text-amber-900 text-xs sm:text-sm">
+                        检测到旧版 IndexedDB 迁移保留备份（双保险保留中）
+                      </h4>
+                      <p className="text-[11px] text-amber-800 leading-relaxed">
+                        系统已将全部医案与图片无损迁移至 SQLite + 独立 SHA-256 资产目录，为防意外未自动删除旧库。您核对全部患者与图片无误后，可手动释放旧空间。
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPendingClearLegacyIdb(true)}
+                      className="bg-amber-700 hover:bg-amber-600 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap shrink-0"
+                    >
+                      确认迁移无误后清除旧 IndexedDB
+                    </button>
+                  </div>
+                )}
 
               <div className="border border-slate-200 rounded-2xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1185,6 +1244,20 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
           if (snap) {
             await executeRestoreSnapshot(snap);
           }
+        }}
+      />
+
+      {/* Confirm Manual Deletion of Legacy IndexedDB after SQLite Migration */}
+      <ConfirmModal
+        isOpen={pendingClearLegacyIdb}
+        title="确认清理旧版 IndexedDB 存储"
+        message="请确认新版 SQLite 存储中的患者档案、医案与图片均显示正常。清理后将永久移除旧版 IndexedDB 冗余库并释放设备空间（SQLite 数据不受任何影响）。"
+        confirmText="确认清除旧 IndexedDB"
+        variant="danger"
+        onCancel={() => setPendingClearLegacyIdb(false)}
+        onConfirm={async () => {
+          setPendingClearLegacyIdb(false);
+          await handleConfirmClearLegacyIdb();
         }}
       />
     </div>

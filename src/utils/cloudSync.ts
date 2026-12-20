@@ -19,6 +19,12 @@ import {
   toCleanExportVisit,
 } from './exportImport';
 import { normalizeFormulaTemplate } from './formulaImport';
+import {
+  computeSha256Blob,
+  dataUrlToBlob,
+  extensionFromMime,
+  sniffMimeFromBytes,
+} from './hashUtil';
 
 export interface SyncBundlePayload {
   schema: 'muyuan-sync-v2';
@@ -88,6 +94,33 @@ const NativeWebDavHttp = registerPlugin<NativeWebDavHttpPlugin>('WebDavHttp');
 
 const SYNC_FILENAME_PLAIN = 'muyuan-ehr-sync.json';
 const SYNC_FILENAME_ENC = 'muyuan-ehr-sync.enc.json';
+const ASSETS_MANIFEST_FILENAME = 'muyuan-assets-manifest.json';
+
+/**
+ * 确定性 64-bit 内容签名（忽略 updatedAt/createdAt），用于“优先比对内容哈希而非盲信时间戳”
+ */
+const stableHashString = (str: string): string => {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code ^ (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+};
+
+const computeEntityContentSig = (obj: unknown): string => {
+  if (!obj || typeof obj !== 'object') return stableHashString(String(obj ?? ''));
+  const clone: Record<string, unknown> = {};
+  for (const key of Object.keys(obj as Record<string, unknown>).sort()) {
+    if (key === 'updatedAt' || key === 'createdAt') continue;
+    clone[key] = (obj as Record<string, unknown>)[key];
+  }
+  return stableHashString(JSON.stringify(clone));
+};
 
 const isSafeHttpUrl = (rawUrl: string): boolean => {
   try {
@@ -848,6 +881,225 @@ const pushS3 = async (config: CloudSyncConfig, payloadText: string): Promise<voi
   }
 };
 
+// ==================== Hash 优先媒体资产去重同步 (assets/<hash>.<ext>) ====================
+
+interface RemoteAssetsManifest {
+  schema: 'muyuan-assets-manifest-v1';
+  updatedAt: number;
+  hashes: Record<string, { ext: string; mime: string; size: number }>;
+}
+
+const syncRemoteMediaAssets = async (
+  config: CloudSyncConfig,
+  visits: VisitRecord[],
+  customFormulas: FormulaTemplate[]
+): Promise<{ uploaded: number; skipped: number }> => {
+  const dataUrls: string[] = [];
+  for (const v of visits) {
+    if (Array.isArray(v.images)) {
+      for (const u of v.images) {
+        if (typeof u === 'string' && u.startsWith('data:')) dataUrls.push(u);
+      }
+    }
+    if (v.sectionImages) {
+      for (const list of [
+        v.sectionImages.exam,
+        v.sectionImages.diagnosis,
+        v.sectionImages.prescription,
+      ]) {
+        if (Array.isArray(list)) {
+          for (const u of list) {
+            if (typeof u === 'string' && u.startsWith('data:')) dataUrls.push(u);
+          }
+        }
+      }
+    }
+  }
+  for (const f of customFormulas) {
+    if (Array.isArray(f.images)) {
+      for (const u of f.images) {
+        if (typeof u === 'string' && u.startsWith('data:')) dataUrls.push(u);
+      }
+    }
+  }
+
+  if (dataUrls.length === 0) {
+    return { uploaded: 0, skipped: 0 };
+  }
+
+  const uniqueAssets = new Map<string, { ext: string; mime: string; bytes: Uint8Array; b64: string }>();
+  for (const u of dataUrls) {
+    try {
+      const blob = await dataUrlToBlob(u);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const hash = await computeSha256Blob(blob);
+      if (uniqueAssets.has(hash)) continue;
+      const mime = sniffMimeFromBytes(bytes, `asset.${extensionFromMime(blob.type)}`) || blob.type || 'image/jpeg';
+      const ext = extensionFromMime(mime);
+      const b64 = uint8ToBase64(bytes);
+      uniqueAssets.set(hash, { ext, mime, bytes, b64 });
+    } catch {
+      // ignore invalid inline URL
+    }
+  }
+
+  if (uniqueAssets.size === 0) {
+    return { uploaded: 0, skipped: 0 };
+  }
+
+  const readManifest = async (): Promise<RemoteAssetsManifest> => {
+    try {
+      if (config.provider === 'webdav') {
+        const { fileUrl, authHeader } = buildWebDAVUrls(config, ASSETS_MANIFEST_FILENAME);
+        const res = await crossPlatformRequest({
+          url: fileUrl,
+          method: 'GET',
+          headers: { Authorization: authHeader },
+          corsProxyUrl: config.webdav.corsProxyUrl,
+        });
+        if (res.ok && res.text.trim()) {
+          const parsed = JSON.parse(res.text) as Partial<RemoteAssetsManifest>;
+          if (parsed.hashes && typeof parsed.hashes === 'object') {
+            return {
+              schema: 'muyuan-assets-manifest-v1',
+              updatedAt: Number(parsed.updatedAt || Date.now()),
+              hashes: parsed.hashes,
+            };
+          }
+        }
+      } else {
+        const signed = await signS3Request({
+          config,
+          method: 'GET',
+          objectKey: ASSETS_MANIFEST_FILENAME,
+        });
+        const res = await crossPlatformRequest({
+          url: signed.url,
+          method: 'GET',
+          headers: signed.headers,
+          corsProxyUrl: config.s3.corsProxyUrl,
+        });
+        if (res.ok && res.text.trim()) {
+          const parsed = JSON.parse(res.text) as Partial<RemoteAssetsManifest>;
+          if (parsed.hashes && typeof parsed.hashes === 'object') {
+            return {
+              schema: 'muyuan-assets-manifest-v1',
+              updatedAt: Number(parsed.updatedAt || Date.now()),
+              hashes: parsed.hashes,
+            };
+          }
+        }
+      }
+    } catch {
+      // Start fresh manifest when remote doesn't have one yet
+    }
+    return { schema: 'muyuan-assets-manifest-v1', updatedAt: Date.now(), hashes: {} };
+  };
+
+  const manifest = await readManifest();
+  let uploaded = 0;
+  let skipped = 0;
+
+  // Ensure WebDAV assets subdirectory exists if uploading
+  if (config.provider === 'webdav') {
+    const { dirUrl, authHeader } = buildWebDAVUrls(config, 'assets');
+    try {
+      await crossPlatformRequest({
+        url: `${dirUrl}/assets`,
+        method: 'MKCOL',
+        headers: { Authorization: authHeader },
+        corsProxyUrl: config.webdav.corsProxyUrl,
+      });
+    } catch {
+      // ignore if already exists or MKCOL restricted
+    }
+  }
+
+  for (const [hash, info] of uniqueAssets.entries()) {
+    if (manifest.hashes[hash]) {
+      skipped++;
+      continue;
+    }
+
+    const assetRelKey = `assets/${hash}.${info.ext}`;
+    const bodyPayload = config.e2eeEnabled
+      ? await encryptBundleText(
+          JSON.stringify({ mime: info.mime, base64: info.b64 }),
+          config.e2eePassphrase
+        )
+      : info.b64;
+
+    if (config.provider === 'webdav') {
+      const { dirUrl, authHeader } = buildWebDAVUrls(config, ASSETS_MANIFEST_FILENAME);
+      const res = await crossPlatformRequest({
+        url: `${dirUrl}/${assetRelKey}`,
+        method: 'PUT',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': config.e2eeEnabled ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
+        },
+        body: bodyPayload,
+        corsProxyUrl: config.webdav.corsProxyUrl,
+      });
+      if (res.ok || res.status === 201 || res.status === 204) {
+        manifest.hashes[hash] = { ext: info.ext, mime: info.mime, size: info.bytes.byteLength };
+        uploaded++;
+      }
+    } else {
+      const signed = await signS3Request({
+        config,
+        method: 'PUT',
+        objectKey: assetRelKey,
+        bodyText: bodyPayload,
+        contentType: config.e2eeEnabled ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8',
+      });
+      const res = await crossPlatformRequest({
+        url: signed.url,
+        method: 'PUT',
+        headers: signed.headers,
+        body: bodyPayload,
+        corsProxyUrl: config.s3.corsProxyUrl,
+      });
+      if (res.ok || res.status === 204) {
+        manifest.hashes[hash] = { ext: info.ext, mime: info.mime, size: info.bytes.byteLength };
+        uploaded++;
+      }
+    }
+  }
+
+  if (uploaded > 0) {
+    manifest.updatedAt = Date.now();
+    const manifestJson = JSON.stringify(manifest, null, 2);
+    if (config.provider === 'webdav') {
+      const { fileUrl, authHeader } = buildWebDAVUrls(config, ASSETS_MANIFEST_FILENAME);
+      await crossPlatformRequest({
+        url: fileUrl,
+        method: 'PUT',
+        headers: { Authorization: authHeader, 'Content-Type': 'application/json; charset=utf-8' },
+        body: manifestJson,
+        corsProxyUrl: config.webdav.corsProxyUrl,
+      });
+    } else {
+      const signed = await signS3Request({
+        config,
+        method: 'PUT',
+        objectKey: ASSETS_MANIFEST_FILENAME,
+        bodyText: manifestJson,
+        contentType: 'application/json; charset=utf-8',
+      });
+      await crossPlatformRequest({
+        url: signed.url,
+        method: 'PUT',
+        headers: signed.headers,
+        body: manifestJson,
+        corsProxyUrl: config.s3.corsProxyUrl,
+      });
+    }
+  }
+
+  return { uploaded, skipped };
+};
+
 // ==================== Moodiary 风格双向增量合并算法 ====================
 
 export const mergeSyncDatasets = (
@@ -896,8 +1148,13 @@ export const mergeSyncDatasets = (
 
     let chosen: Patient | undefined;
     if (lp && rp) {
-      chosen = (rp.updatedAt || 0) > (lp.updatedAt || 0) ? rp : lp;
-      if ((rp.updatedAt || 0) > (lp.updatedAt || 0)) updatedPatients++;
+      const sameContent = computeEntityContentSig(lp) === computeEntityContentSig(rp);
+      if (sameContent) {
+        chosen = (rp.updatedAt || 0) >= (lp.updatedAt || 0) ? rp : lp;
+      } else {
+        chosen = (rp.updatedAt || 0) > (lp.updatedAt || 0) ? rp : lp;
+        if ((rp.updatedAt || 0) > (lp.updatedAt || 0)) updatedPatients++;
+      }
     } else if (rp) {
       chosen = rp;
       if (!tomb || tomb.deletedAt <= (rp.updatedAt || 0)) {
@@ -933,8 +1190,13 @@ export const mergeSyncDatasets = (
 
     let chosen: VisitRecord | undefined;
     if (lv && rv) {
-      chosen = (rv.updatedAt || 0) > (lv.updatedAt || 0) ? rv : lv;
-      if ((rv.updatedAt || 0) > (lv.updatedAt || 0)) updatedVisits++;
+      const sameContent = computeEntityContentSig(lv) === computeEntityContentSig(rv);
+      if (sameContent) {
+        chosen = (rv.updatedAt || 0) >= (lv.updatedAt || 0) ? rv : lv;
+      } else {
+        chosen = (rv.updatedAt || 0) > (lv.updatedAt || 0) ? rv : lv;
+        if ((rv.updatedAt || 0) > (lv.updatedAt || 0)) updatedVisits++;
+      }
     } else if (rv) {
       chosen = rv;
       if (!tomb || tomb.deletedAt <= (rv.updatedAt || 0)) {
@@ -982,8 +1244,13 @@ export const mergeSyncDatasets = (
 
     let chosen: FormulaTemplate | undefined;
     if (lf && rf) {
-      chosen = (rf.updatedAt || 0) > (lf.updatedAt || 0) ? rf : lf;
-      if ((rf.updatedAt || 0) > (lf.updatedAt || 0)) updatedFormulas++;
+      const sameContent = computeEntityContentSig(lf) === computeEntityContentSig(rf);
+      if (sameContent) {
+        chosen = (rf.updatedAt || 0) >= (lf.updatedAt || 0) ? rf : lf;
+      } else {
+        chosen = (rf.updatedAt || 0) > (lf.updatedAt || 0) ? rf : lf;
+        if ((rf.updatedAt || 0) > (lf.updatedAt || 0)) updatedFormulas++;
+      }
     } else if (rf) {
       chosen = rf;
       if (!tomb || tomb.deletedAt <= (rf.updatedAt || 0)) {
@@ -1020,15 +1287,15 @@ export const mergeSyncDatasets = (
     mergedTombstones.length !== local.tombstones.length;
 
   const remoteFingerprint = JSON.stringify({
-    p: remote.patients.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
-    v: remote.visits.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
-    f: remoteFormulasList.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+    p: remote.patients.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
+    v: remote.visits.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
+    f: remoteFormulasList.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
     t: remote.tombstones.map((x) => `${x.id}:${x.deletedAt}`).sort(),
   });
   const mergedFingerprint = JSON.stringify({
-    p: mergedPatients.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
-    v: mergedVisits.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
-    f: mergedFormulas.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+    p: mergedPatients.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
+    v: mergedVisits.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
+    f: mergedFormulas.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
     t: mergedTombstones.map((x) => `${x.id}:${x.deletedAt}`).sort(),
   });
 
@@ -1182,15 +1449,26 @@ export const executeCloudSync = async (options: {
       const exportTombstones = includeExportFormulas
         ? tombstones
         : tombstones.filter((t) => t.entityType !== 'formula');
-      report('parsing', 58, '正在序列化与加密数据包...', `共 ${patients.length} 位患者、${visits.length} 条医案、${exportFormulas.length} 首方剂`);
+      report('parsing', 52, '正在比对云端图片 SHA-256 去重资产...', '跳过云端已存在的相同图片，仅增量上传缺失图片');
+      let assetSyncStat = { uploaded: 0, skipped: 0 };
+      try {
+        assetSyncStat = await syncRemoteMediaAssets(config, visits, exportFormulas);
+      } catch {
+        // Non-fatal fallback: inline sync bundle still ensures full fidelity
+      }
+      report('parsing', 66, '正在序列化与加密数据包...', `共 ${patients.length} 位患者、${visits.length} 条医案、${exportFormulas.length} 首方剂`);
       const outText = await serializeBundle(patients, visits, exportFormulas, exportTombstones);
-      report('importing', 82, '正在上传覆盖云端备份...', `正在写入 ${provider === 'webdav' ? 'WebDAV 目录' : 'S3 存储桶'}`);
+      report('importing', 86, '正在上传覆盖云端备份...', `正在写入 ${provider === 'webdav' ? 'WebDAV 目录' : 'S3 存储桶'}`);
       await pushRemote(outText);
       uploadedRemote = true;
       message = includeExportFormulas
         ? `已将本地 ${patients.length} 位患者、${visits.length} 条医案与 ${exportFormulas.length} 首方剂上传覆盖云端`
         : `已将本地 ${patients.length} 位患者、${visits.length} 条医案上传覆盖云端（未勾选备份自拟/导入方剂）`;
-      details = config.e2eeEnabled ? '已使用 AES-256-GCM 端到端加密传输' : 'JSON 明文同步包';
+      const assetNote =
+        assetSyncStat.uploaded + assetSyncStat.skipped > 0
+          ? ` · 资产去重（新传${assetSyncStat.uploaded}/复用${assetSyncStat.skipped}）`
+          : '';
+      details = `${config.e2eeEnabled ? 'AES-256-GCM 端到端加密传输' : 'JSON 同步包'}${assetNote}`;
     } else if (mode === 'pull') {
       report('reading', 32, '正在连接云端并下载备份档案...', '正在读取远端文件与验证端到端加密口令');
       const remote = await pullRemote();
@@ -1218,25 +1496,35 @@ export const executeCloudSync = async (options: {
         : `已从云端拉取恢复 ${remote.patients.length} 位患者与 ${remote.visits.length} 条医案（未勾选导入方剂，保留本机 ${finalFormulas.length} 首）`;
       details = `云端来源设备: ${remote.deviceId}`;
     } else {
-      // Bidirectional smart merge (Moodiary core behavior)
-      report('reading', 28, '正在连接并拉取云端档案...', '正在检查云端最新版本与加密校验');
+      // Bidirectional smart merge (Hash-first content comparison + tombstone LWW)
+      report('reading', 28, '正在连接并拉取云端档案...', '正在检查云端最新版本与内容哈希校验');
       const remote = await pullRemote();
       if (!remote) {
         const exportFormulas = includeExportFormulas ? customFormulas : [];
         const exportTombstones = includeExportFormulas
           ? tombstones
           : tombstones.filter((t) => t.entityType !== 'formula');
-        report('parsing', 60, '云端尚无历史档案，正在准备首次上传包...', '正在整理本地患者、医案与方剂');
+        report('parsing', 52, '正在检查并上传去重图片资产...', '仅上传云端尚未存储的 SHA-256 资产');
+        let assetSyncStat = { uploaded: 0, skipped: 0 };
+        try {
+          assetSyncStat = await syncRemoteMediaAssets(config, visits, exportFormulas);
+        } catch {
+          // non-fatal
+        }
+        report('parsing', 66, '云端尚无历史档案，正在准备首次上传包...', '正在整理本地患者、医案与方剂');
         const outText = await serializeBundle(patients, visits, exportFormulas, exportTombstones);
-        report('importing', 85, '正在上传初始化同步档案...', `正在写入 ${provider === 'webdav' ? 'WebDAV' : 'S3'}`);
+        report('importing', 86, '正在上传初始化同步档案...', `正在写入 ${provider === 'webdav' ? 'WebDAV' : 'S3'}`);
         await pushRemote(outText);
         uploadedRemote = true;
         message = includeExportFormulas
           ? `云端初始化同步完成（已上传 ${patients.length} 位患者、${visits.length} 条医案、${exportFormulas.length} 首方剂）`
           : `云端初始化同步完成（已上传 ${patients.length} 位患者、${visits.length} 条医案，未勾选上传方剂）`;
-        details = '首次在云端建立同步档案';
+        details =
+          assetSyncStat.uploaded > 0
+            ? `首次在云端建立同步档案（同步媒体 ${assetSyncStat.uploaded} 份）`
+            : '首次在云端建立同步档案';
       } else {
-        report('parsing', 58, '正在对比合并多端数据与墓碑记录...', `云端 ${remote.patients.length} 位患者 · 本机 ${patients.length} 位患者`);
+        report('parsing', 56, '正在按内容哈希比对合并多端数据...', `云端 ${remote.patients.length} 位患者 · 本机 ${patients.length} 位患者`);
         const remoteFormulasList = (remote.customFormulas || []).map((f, idx) =>
           normalizeFormulaTemplate(f, idx)
         );
@@ -1272,8 +1560,8 @@ export const executeCloudSync = async (options: {
                 remote.tombstones.some((rt) => rt.id === t.id)
             );
 
-        const localFormulaIdsSig = customFormulas.map((x) => `${x.id}:${x.updatedAt || 0}`).sort().join('|');
-        const nextFormulaIdsSig = nextLocalFormulas.map((x) => `${x.id}:${x.updatedAt || 0}`).sort().join('|');
+        const localFormulaIdsSig = customFormulas.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort().join('|');
+        const nextFormulaIdsSig = nextLocalFormulas.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort().join('|');
         const localFormulaChanged = localFormulaIdsSig !== nextFormulaIdsSig;
 
         const nonFormulaLocalChanged =
@@ -1281,32 +1569,32 @@ export const executeCloudSync = async (options: {
           merged.visits.length !== visits.length ||
           merged.patients.some((p) => {
             const lp = patients.find((x) => x.id === p.id);
-            return !lp || (lp.updatedAt || 0) !== (p.updatedAt || 0);
+            return !lp || computeEntityContentSig(lp) !== computeEntityContentSig(p);
           }) ||
           merged.visits.some((v) => {
             const lv = visits.find((x) => x.id === v.id);
-            return !lv || (lv.updatedAt || 0) !== (v.updatedAt || 0);
+            return !lv || computeEntityContentSig(lv) !== computeEntityContentSig(v);
           }) ||
           nextLocalTombstones.length !== tombstones.length;
 
         const effectiveChangedLocal = nonFormulaLocalChanged || localFormulaChanged;
 
         const remoteFp = JSON.stringify({
-          p: remote.patients.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
-          v: remote.visits.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
-          f: remoteFormulasList.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+          p: remote.patients.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
+          v: remote.visits.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
+          f: remoteFormulasList.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
           t: remote.tombstones.map((x) => `${x.id}:${x.deletedAt}`).sort(),
         });
         const uploadFp = JSON.stringify({
-          p: merged.patients.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
-          v: merged.visits.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
-          f: uploadFormulas.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+          p: merged.patients.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
+          v: merged.visits.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
+          f: uploadFormulas.map((x) => `${x.id}:${computeEntityContentSig(x)}`).sort(),
           t: uploadTombstones.map((x) => `${x.id}:${x.deletedAt}`).sort(),
         });
         const effectiveNeedsUpload = remoteFp !== uploadFp;
 
         if (effectiveChangedLocal) {
-          report('importing', 76, '正在写入并合并本地最新数据...', '同步前已自动创建本机时光机快照');
+          report('importing', 74, '正在写入并合并本地最新数据...', '同步前已自动创建本机时光机快照');
           await createLocalSnapshot(
             '云端双向合并前自动快照',
             patients,
@@ -1322,8 +1610,15 @@ export const executeCloudSync = async (options: {
         finalTombstones = nextLocalTombstones;
         changedLocal = effectiveChangedLocal;
 
+        let assetSyncStat = { uploaded: 0, skipped: 0 };
         if (effectiveNeedsUpload) {
-          report('importing', 88, '正在回写合并后的数据至云端...', '同步最新变更确保多端一致');
+          report('importing', 82, '正在按 SHA-256 校验云端缺失图片...', '命中相同哈希的图片将自动跳过上传');
+          try {
+            assetSyncStat = await syncRemoteMediaAssets(config, finalVisits, uploadFormulas);
+          } catch {
+            // non-fatal
+          }
+          report('importing', 90, '正在回写合并后的数据至云端...', '同步最新变更确保多端一致');
           const outText = await serializeBundle(
             finalPatients,
             finalVisits,
@@ -1343,10 +1638,15 @@ export const executeCloudSync = async (options: {
                 ? '（已保留本机方剂，未从云端导入方剂）'
                 : '';
 
+        const assetNote =
+          assetSyncStat.uploaded + assetSyncStat.skipped > 0
+            ? ` · 资产去重（新传${assetSyncStat.uploaded}/跳过${assetSyncStat.skipped}）`
+            : '';
+
         message = `双向同步完成：${merged.summaryText}${extraHint}`;
         details = `${uploadedRemote ? '已更新云端档案' : '云端已是最新'}${
           config.e2eeEnabled ? ' · AES-256-GCM 加密' : ''
-        }`;
+        }${assetNote}`;
       }
     }
 

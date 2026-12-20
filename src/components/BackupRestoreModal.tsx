@@ -14,9 +14,12 @@ import {
   Share2,
   Copy,
   Cloud,
+  Archive,
+  Lock,
 } from 'lucide-react';
 import {
   exportToJson,
+  exportToSqliteZipBundle,
   exportToTxt,
   exportToMd,
   exportToDoc,
@@ -65,9 +68,13 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const [importText, setImportText] = useState('');
   const [pendingBinaryResult, setPendingBinaryResult] = useState<ParsedImportResult | null>(null);
   const [selectedFileName, setSelectedFileName] = useState('');
-  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [importMode, setImportMode] = useState<'merge' | 'skip-duplicates' | 'replace'>('merge');
+  const [zipEncryptEnabled, setZipEncryptEnabled] = useState(false);
+  const [zipExportPassphrase, setZipExportPassphrase] = useState('');
+  const [zipImportPassphrase, setZipImportPassphrase] = useState('');
   const [isExportingDoc, setIsExportingDoc] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
+  const [isExportingZip, setIsExportingZip] = useState(false);
   const [lastExported, setLastExported] = useState<ExportedFilePayload | null>(null);
   const [copiedFlag, setCopiedFlag] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
@@ -154,6 +161,36 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     }
   };
 
+  const handleExportZipBundle = async () => {
+    setErrorMsg('');
+    setCopiedFlag(false);
+    if (zipEncryptEnabled && zipExportPassphrase.trim().length < 4) {
+      setErrorMsg('已启用 ZIP 加密打包，请先设置至少 4 位的加密密码。');
+      return;
+    }
+    setIsExportingZip(true);
+    try {
+      const payload = await ensureNativeSaved(
+        await exportToSqliteZipBundle(
+          undefined,
+          includeCustomFormulasExport,
+          zipEncryptEnabled ? zipExportPassphrase.trim() : undefined
+        )
+      );
+      setLastExported(payload);
+      if (payload.nativeError) {
+        setErrorMsg(`写入本机存储遇到问题：${payload.nativeError}，请尝试点击“系统分享”。`);
+      }
+    } catch (err) {
+      console.error(err);
+      setErrorMsg(
+        err instanceof Error ? err.message : '打包 ZIP 混合备份包失败，请稍后重试。'
+      );
+    } finally {
+      setIsExportingZip(false);
+    }
+  };
+
   const handleShareLastExport = async () => {
     if (!lastExported) return;
     setErrorMsg('');
@@ -198,23 +235,49 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
 
     setErrorMsg('');
     setSuccessMsg('');
+    const modeLabel =
+      importMode === 'replace'
+        ? '覆盖替换'
+        : importMode === 'skip-duplicates'
+          ? '保留本机（跳过重复）'
+          : '合并追加';
     setImportStatus({
       phase: 'importing',
       progress: 86,
       title: '正在写入医案与方剂数据...',
-      detail: `正在创建自动安全快照并${importMode === 'replace' ? '覆盖替换' : '合并追加'} ${result.patients.length} 位患者、${result.visits.length} 条医案...`,
+      detail: `正在创建自动安全快照并${modeLabel} ${result.patients.length} 位患者、${result.visits.length} 条医案...`,
     });
     await yieldToUi();
 
     try {
+      let skippedDuplicates = 0;
+
       if (importMode === 'replace' && result.mode === 'structured' && !isFormulaOnlyFile) {
         onRestoreData(
           result.patients,
           result.visits,
           includeCustomFormulasImport ? incomingFormulas : undefined
         );
+      } else if (importMode === 'skip-duplicates') {
+        const existingPatientIds = new Set(patients.map((p) => p.id));
+        const newPatients = result.patients.filter((p) => !existingPatientIds.has(p.id));
+        skippedDuplicates += result.patients.length - newPatients.length;
+
+        const existingVisitIds = new Set(visits.map((v) => v.id));
+        const newVisits = result.visits.filter((v) => !existingVisitIds.has(v.id));
+        skippedDuplicates += result.visits.length - newVisits.length;
+
+        let mergedFormulasArg: FormulaTemplate[] | undefined = undefined;
+        if (includeCustomFormulasImport) {
+          const existingFormulaIds = new Set(customFormulas.map((f) => f.id));
+          const newFormulas = incomingFormulas.filter((f) => !existingFormulaIds.has(f.id));
+          skippedDuplicates += incomingFormulas.length - newFormulas.length;
+          mergedFormulasArg = [...newFormulas, ...customFormulas];
+        }
+
+        onRestoreData([...newPatients, ...patients], [...newVisits, ...visits], mergedFormulasArg);
       } else {
-        // Merge without duplicating identical IDs
+        // Merge without duplicating identical IDs (update existing IDs with incoming records)
         const existingPatientIds = new Set(patients.map((p) => p.id));
         const newPatients = result.patients.filter((p) => !existingPatientIds.has(p.id));
         const updatedPatients = patients.map((p) => {
@@ -251,9 +314,14 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
         ? result.imageCount
         : Math.max(0, result.imageCount - countFormulaImages(rawIncomingFormulas));
 
+      const dupSuffix =
+        importMode === 'skip-duplicates'
+          ? `（已跳过 ${skippedDuplicates} 条本机已存在的重复记录）`
+          : '';
+
       const doneMsg = includeCustomFormulasImport
-        ? `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案、${incomingFormulas.length} 首自拟/导入方剂及 ${effectiveImageCount} 张图片！`
-        : `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案及 ${effectiveImageCount} 张图片（已跳过方剂导入，保留现有方剂）！`;
+        ? `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案、${incomingFormulas.length} 首自拟/导入方剂及 ${effectiveImageCount} 张图片${dupSuffix}！`
+        : `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案及 ${effectiveImageCount} 张图片（已跳过方剂导入，保留现有方剂）${dupSuffix}！`;
 
       setImportStatus({
         phase: 'success',
@@ -397,39 +465,67 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     });
     await yieldToUi();
 
-    if (ext === 'xlsx' || ext === 'xls' || ext === 'docx') {
+    if (ext === 'xlsx' || ext === 'xls' || ext === 'docx' || ext === 'zip') {
       try {
         setImportStatus({
           phase: 'reading',
           progress: 38,
-          title: `正在读取并解压 ${ext.toUpperCase()} 文档...`,
-          detail: `正在提取工作表/段落及内嵌图片数据`,
+          title:
+            ext === 'zip'
+              ? '正在读取并校验 ZIP 混合包（SQLite + Assets）...'
+              : `正在读取并解压 ${ext.toUpperCase()} 文档...`,
+          detail:
+            ext === 'zip'
+              ? '正在校验 assets/ 图片 SHA-256 指纹并解析 SQLite 病历表'
+              : '正在提取工作表/段落及内嵌图片数据',
         });
         await yieldToUi();
 
-        const parsed = await parseBinaryFileImport(file);
+        const parsed = await parseBinaryFileImport(file, {
+          includeCustomFormulas: includeCustomFormulasImport,
+          passphrase: zipImportPassphrase,
+        });
+
+        const zipVerifyText = parsed.zipVerification
+          ? `（SHA-256 校验通过 ${parsed.zipVerification.verifiedAssetCount} 份媒体${
+              parsed.zipVerification.corruptedAssetCount > 0
+                ? `，隔离损坏 ${parsed.zipVerification.corruptedAssetCount} 份`
+                : ''
+            }${
+              parsed.zipVerification.missingAssetCount && parsed.zipVerification.missingAssetCount > 0
+                ? `，缺失引用 ${parsed.zipVerification.missingAssetCount} 份`
+                : ''
+            }${
+              parsed.zipVerification.migratedFromVersion
+                ? `，库结构 v${parsed.zipVerification.migratedFromVersion}→v2`
+                : ''
+            }）`
+          : '';
 
         setImportStatus({
           phase: 'parsing',
           progress: 70,
           title: `正在校验解析结果（${parsed.sourceFormat}）...`,
-          detail: `共识别 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案、${parsed.imageCount} 张图片`,
+          detail: `共识别 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案、${parsed.imageCount} 张图片${zipVerifyText}`,
         });
         await yieldToUi();
 
         setPendingBinaryResult(parsed);
         setImportText(
-          `[已读取文件: ${file.name}]\n解析出 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案、${parsed.customFormulas?.length || 0} 首方剂、${parsed.imageCount} 张随附图片。请点击下方按钮确认导入。`
+          `[已读取文件: ${file.name}]\n解析出 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案、${parsed.customFormulas?.length || 0} 首方剂、${parsed.imageCount} 张随附图片${zipVerifyText}。请点击下方按钮确认导入。`
         );
         setImportStatus({
           phase: 'ready',
           progress: 78,
           title: `文件解析成功：${file.name}（${parsed.sourceFormat}）`,
-          detail: `已准备就绪：${parsed.patients.length} 位患者 · ${parsed.visits.length} 条医案 · ${parsed.customFormulas?.length || 0} 首方剂 · ${parsed.imageCount} 张图片，请点击下方确认导入。`,
+          detail: `已准备就绪：${parsed.patients.length} 位患者 · ${parsed.visits.length} 条医案 · ${parsed.customFormulas?.length || 0} 首方剂 · ${parsed.imageCount} 张图片${zipVerifyText}，请点击下方确认导入。`,
         });
       } catch (err) {
         console.error(err);
-        const msg = `读取 ${ext.toUpperCase()} 文件失败，请确认文件未加密或未损坏。`;
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : `读取 ${ext.toUpperCase()} 文件失败，请确认文件未损坏（若为加密 ZIP 请先在下方填写解密密码后重新选择文件）。`;
         setPendingBinaryResult(null);
         setErrorMsg(msg);
         setImportStatus({
@@ -488,8 +584,8 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl overflow-hidden border border-slate-100 max-h-[92vh] flex flex-col">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-stretch justify-stretch p-0 overflow-hidden">
+      <div className="bg-white rounded-none w-full h-[100dvh] max-w-none max-h-[100dvh] shadow-none overflow-hidden border-0 flex flex-col">
         {/* Modal Header */}
         <div className="bg-emerald-900 text-white px-5 sm:px-6 py-4 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center space-x-2">
@@ -613,6 +709,42 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                 <Globe className="w-3.5 h-3.5 shrink-0" />
                 <span>HTML 病历</span>
               </button>
+              <div className="col-span-2 sm:col-span-4 bg-white border border-slate-200 rounded-xl p-2.5 space-y-2">
+                <label className="flex items-center space-x-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={zipEncryptEnabled}
+                    onChange={(e) => setZipEncryptEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-700 rounded"
+                  />
+                  <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span className="font-semibold">为导出的 ZIP 混合包开启 AES-256-GCM 密码加密（可选）</span>
+                </label>
+                {zipEncryptEnabled && (
+                  <input
+                    type="password"
+                    value={zipExportPassphrase}
+                    onChange={(e) => setZipExportPassphrase(e.target.value)}
+                    placeholder="输入 ZIP 备份加密密码（至少 4 位，跨设备恢复时需用同密码解密）"
+                    className="w-full px-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleExportZipBundle}
+                disabled={isExportingZip}
+                className="col-span-2 sm:col-span-4 bg-emerald-900 hover:bg-emerald-800 disabled:opacity-60 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
+              >
+                <Archive className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>
+                  {isExportingZip
+                    ? '正在打包 SQLite (app.db) + SHA-256 媒体资产包...'
+                    : zipEncryptEnabled
+                      ? '加密 ZIP 混合包导出（AES-256-GCM + app.db + assets/）'
+                      : 'ZIP 混合包导出（SQLite 真实库 app.db + SHA-256 去重资产 assets/）'}
+                </span>
+              </button>
             </div>
 
             {lastExported && (
@@ -695,15 +827,15 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
           {/* Import Section (All Formats + Images) */}
           <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
             <h4 className="font-bold text-slate-800 text-sm">
-              2. 多格式导入恢复（JSON / TXT / MD / DOC / DOCX / XLSX / CSV / HTML）
+              2. 多格式导入恢复（ZIP 混合包 / JSON / TXT / MD / DOC / DOCX / XLSX / CSV / HTML）
             </h4>
             <p className="text-xs text-slate-600 leading-relaxed">
-              上传以上任意格式的医案文件（或粘贴内容），系统将自动提取文字与文档内嵌的**舌苔/检查单图片**一并导入！
+              上传以上任意格式的医案文件（或粘贴内容），系统将自动提取文字与文档内嵌的**舌苔/检查单图片**一并导入；ZIP 混合包将自动执行 SHA-256 图片校验！
             </p>
 
             {/* Import Mode Switch */}
             <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-xl border border-slate-200 text-xs">
-              <span className="font-semibold text-slate-600 px-1">导入方式：</span>
+              <span className="font-semibold text-slate-600 px-1">冲突处理：</span>
               <button
                 type="button"
                 onClick={() => setImportMode('merge')}
@@ -713,7 +845,18 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
-                合并追加（保留现有档案）
+                合并更新（同ID覆写）
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportMode('skip-duplicates')}
+                className={`px-3 py-1 rounded-lg font-bold transition ${
+                  importMode === 'skip-duplicates'
+                    ? 'bg-sky-700 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                保留本机（跳过重复项）
               </button>
               <button
                 type="button"
@@ -724,8 +867,19 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
-                覆盖恢复（替换全部数据）
+                覆盖恢复（替换全部）
               </button>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center gap-2">
+              <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <input
+                type="password"
+                value={zipImportPassphrase}
+                onChange={(e) => setZipImportPassphrase(e.target.value)}
+                placeholder="若导入的是加密 .enc.zip 混合包，请先在此填写解密密码（未加密留空）"
+                className="w-full text-xs bg-transparent focus:outline-none text-slate-800 placeholder:text-slate-400"
+              />
             </div>
 
             <label className="flex items-start space-x-2.5 bg-white border border-slate-200 hover:border-emerald-400 rounded-xl px-3 py-2.5 cursor-pointer transition">
@@ -740,14 +894,14 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                   方剂导入与自拟方导入的 TXT / JSON 或图片文件也一起导入
                 </strong>
                 <span className="block text-[11px] text-slate-500 mt-0.5">
-                  导入 JSON / TXT / MD / DOC / DOCX / XLSX / CSV / HTML 时，同时还原其中携带的「导入方剂/自拟方」与「图片存方」（支持 TXT、JSON、图片/拍照与手动录入）数据
+                  导入 ZIP / JSON / TXT / MD / DOC / DOCX / XLSX / CSV / HTML 时，同时还原其中携带的「导入方剂/自拟方」与「图片存方」（支持 TXT、JSON、图片/拍照与手动录入）数据
                 </span>
               </span>
             </label>
 
             <input
               type="file"
-              accept=".json,.txt,.md,.doc,.docx,.xlsx,.xls,.csv,.tsv,.html,.htm,text/plain,text/csv,text/comma-separated-values,application/vnd.ms-excel,application/json"
+              accept=".zip,.json,.txt,.md,.doc,.docx,.xlsx,.xls,.csv,.tsv,.html,.htm,application/zip,application/x-zip-compressed,text/plain,text/csv,text/comma-separated-values,application/vnd.ms-excel,application/json"
               disabled={isImporting}
               onChange={handleFileUpload}
               className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 disabled:opacity-50 cursor-pointer"
@@ -799,9 +953,28 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                 </strong>{' '}
                 张
               </p>
+              {pendingImportResult.zipVerification && (
+                <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                  SHA-256 资产校验：通过 <strong>{pendingImportResult.zipVerification.verifiedAssetCount}</strong> 个二进制媒体文件
+                  {pendingImportResult.zipVerification.corruptedAssetCount > 0
+                    ? `，隔离损坏 ${pendingImportResult.zipVerification.corruptedAssetCount} 个`
+                    : ''}
+                  {pendingImportResult.zipVerification.missingAssetCount &&
+                  pendingImportResult.zipVerification.missingAssetCount > 0
+                    ? `，缺失引用 ${pendingImportResult.zipVerification.missingAssetCount} 个`
+                    : ''}
+                  {pendingImportResult.zipVerification.migratedFromVersion
+                    ? `（已将库结构从 v${pendingImportResult.zipVerification.migratedFromVersion} 自动升级至 v2）`
+                    : '（全部完整无损坏）'}
+                </p>
+              )}
               <p>
                 确认以「<strong className={importMode === 'replace' ? 'text-amber-700' : 'text-emerald-800'}>
-                  {importMode === 'replace' ? '覆盖替换当前全部数据' : '合并追加到现有数据'}
+                  {importMode === 'replace'
+                    ? '覆盖替换当前全部数据'
+                    : importMode === 'skip-duplicates'
+                      ? '保留本机（仅追加新增，跳过重复项）'
+                      : '合并追加（同ID覆写更新）'}
                 </strong>」方式导入吗？
               </p>
             </div>

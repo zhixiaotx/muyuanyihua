@@ -93,7 +93,7 @@ function createPdf(outputPath) {
 
     // 三
     sectionHeader('三、日常临床看诊与拍照存方指南');
-    bullet('舌苔照片与检查单压缩存储', '调起后置摄像头现场抓拍或相册多选导入，内置 Canvas 等比压缩至 1400px（约 150KB/张），仅存本地 IndexedDB，清晰流畅不爆库。');
+    bullet('舌苔照片与检查单压缩存储', '调起后置摄像头现场抓拍或相册多选导入，由 mediaProcessor 等比压缩至 1920px WebP/JPEG 并生成 320px 缩略图，按 SHA-256 去重存入独立 assets/ 目录。');
     bullet('导入方剂/自拟方/图片存方', '点击处方栏“导入方剂/自拟方”或“图片存方”，可多选 TXT/JSON 或直接拍纸质方，保存即汇入经典方剂参考库顶部。');
     bullet('安全防误删与 A4 打印', '删除患者、医案、图片、自拟方或快照均弹二次确认；支持电脑 A4 分页打印与手机一键“存为 PDF”。');
 
@@ -109,11 +109,11 @@ function createPdf(outputPath) {
     bullet('S3 / R2 / MinIO / 阿里云 OSS', '协议选 S3，依次填入 Endpoint、Region(R2填auto)、Bucket、AccessKey 与 SecretKey 即可直连。');
 
     // 五
-    sectionHeader('五、本地(8大格式)与云端 JSON 备份恢复教程');
-    bullet('八大导出格式特性', 'JSON(全量换机首选)、TXT(记事本可读兼容)、MD(Obsidian笔记)、DOC/DOCX(Word图文排版且拆分患者备注)、XLSX(5个工作表按3万字分片大图)、CSV(UTF-8 BOM防乱码且与JSON/XLSX效果完全一致)、HTML(独立离线网页)。');
+    sectionHeader('五、本地(ZIP混合包及8大格式)与云端 JSON 备份恢复教程');
+    bullet('SQLite 混合 ZIP 包与八大格式', '新增 ZIP 混合包（含 app.db + assets/ SHA-256 去重媒体，可选 AES-256-GCM 加密 .enc.zip，导入自动审计缺失媒体），支持合并/跳过重复/覆盖三种策略，兼容八大格式互通。');
     bullet('导出与导入方剂独立复选框', '导出区与导入区均有独立勾选框控制是否带上“导入方剂/自拟方”与“图片存方”；取消导入勾选可 100% 保护本机现有方剂。');
     bullet('实时导入进度显示', '选择或粘贴文件后，顶部实时呈现“开始读取 -> 读取编码/解压 -> 正在解析 -> 等待确认 -> 正在写入 -> 导入成功(100%) / 导入失败”百分比进度，防止重复点击。');
-    bullet('云端 JSON 备份与本地时光机', '云端自动存为 muyuan-sync-bundle.json(或加密 .enc.json)，新设备点“仅拉取覆盖本机”即可一键还原；本机自带 15 份自动/手动时光机快照，误导入或误删可 3 秒回滚。');
+    bullet('统一 storageApi 与 v2 自动迁移', '统一接口支持 PC(Tauri SQLite + assets)、Web(sqlite-wasm + OPFS)、Android 私有目录与微信小程序沙盒，自动升级至 SQLite v2 并保留旧库作双保险。');
 
     // 六
     sectionHeader('六、AI 大模型 API 接口详细小白配置');

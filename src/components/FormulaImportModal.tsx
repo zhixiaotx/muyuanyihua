@@ -384,8 +384,8 @@ export const FormulaImportModal: React.FC<FormulaImportModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl sm:rounded-3xl max-w-2xl w-full shadow-2xl overflow-hidden border border-slate-100 max-h-[92vh] flex flex-col">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-stretch justify-stretch p-0 overflow-hidden">
+      <div className="bg-white rounded-none w-full h-[100dvh] max-w-none max-h-[100dvh] shadow-none overflow-hidden border-0 flex flex-col">
         {/* Header */}
         <div className="bg-emerald-900 text-white px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between flex-shrink-0 gap-2">
           <div className="min-w-0">
@@ -846,7 +846,7 @@ export const FormulaImportModal: React.FC<FormulaImportModalProps> = ({
           <img
             src={previewImg}
             alt="放大预览方剂图片"
-            className="max-w-full max-h-[85vh] rounded-2xl object-contain shadow-2xl"
+            className="max-w-full max-h-[90dvh] rounded-2xl object-contain shadow-2xl"
           />
         </div>
       )}

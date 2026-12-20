@@ -236,8 +236,8 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto print-modal-backdrop">
-      <div className="bg-white rounded-2xl sm:rounded-3xl max-w-4xl w-full max-h-[92vh] sm:max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100 print-modal-card">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-stretch justify-stretch p-0 overflow-hidden print-modal-backdrop">
+      <div className="bg-white rounded-none w-full h-[100dvh] max-w-none max-h-[100dvh] flex flex-col shadow-none overflow-hidden border-0 print-modal-card">
         {/* Header */}
         <div className="bg-emerald-900 text-white px-3.5 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-2 flex-shrink-0 relative print-modal-header">
           <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0 flex-1">
@@ -287,7 +287,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                     className="fixed inset-0 z-40 bg-black/35 sm:bg-transparent"
                     onClick={() => setIsExportMenuOpen(false)}
                   />
-                  <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-2rem)] max-w-sm sm:left-auto sm:top-auto sm:translate-x-0 sm:translate-y-0 sm:absolute sm:right-0 sm:mt-2 sm:w-80 bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-200 p-3.5 z-50 space-y-2.5 max-h-[85vh] sm:max-h-[70vh] overflow-y-auto">
+                  <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-2rem)] max-w-sm sm:left-auto sm:top-auto sm:translate-x-0 sm:translate-y-0 sm:absolute sm:right-0 sm:mt-2 sm:w-80 bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-200 p-3.5 z-50 space-y-2.5 max-h-[85dvh] sm:max-h-[70dvh] overflow-y-auto">
                     <div className="flex items-center justify-between border-b border-slate-100 pb-2 gap-2">
                       <span className="text-xs font-bold text-slate-800 truncate">导出 {patient.name} 全部医案</span>
                       <div className="flex items-center space-x-1.5 shrink-0">
@@ -785,7 +785,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
           onClick={() => setLightboxImage(null)}
         >
           <div
-            className="relative max-w-4xl max-h-[92vh] flex flex-col items-center"
+            className="relative max-w-[96vw] max-h-[94dvh] flex flex-col items-center"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -800,7 +800,7 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
             <img
               src={lightboxImage}
               alt="放大查看病历照片"
-              className="max-w-full max-h-[82vh] rounded-2xl object-contain shadow-2xl border border-white/20"
+              className="max-w-full max-h-[86dvh] rounded-2xl object-contain shadow-2xl border border-white/20"
             />
             <div className="mt-3 flex items-center space-x-3 text-xs text-slate-300">
               <span>点击空白处关闭</span>

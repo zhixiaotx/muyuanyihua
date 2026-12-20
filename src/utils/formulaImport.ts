@@ -1,4 +1,5 @@
 import { FormulaTemplate, Herb } from '../types';
+import { processMediaImageFile } from './mediaProcessor';
 
 export const decodeTextBuffer = (buffer: ArrayBuffer): string => {
   try {
@@ -12,46 +13,15 @@ export const decodeTextBuffer = (buffer: ArrayBuffer): string => {
   }
 };
 
-export const compressFormulaImageFile = (file: File): Promise<string> =>
-  new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const rawDataUrl = event.target?.result as string;
-      if (!rawDataUrl) {
-        resolve('');
-        return;
-      }
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 1400;
-        const w = img.naturalWidth || maxDim;
-        const h = img.naturalHeight || maxDim;
-        if (w <= maxDim && h <= maxDim && file.size <= 350 * 1024) {
-          resolve(rawDataUrl);
-          return;
-        }
-        const ratio = Math.min(maxDim / w, maxDim / h, 1);
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(w * ratio));
-        canvas.height = Math.max(1, Math.round(h * ratio));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(rawDataUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        try {
-          resolve(canvas.toDataURL('image/jpeg', 0.82));
-        } catch {
-          resolve(rawDataUrl);
-        }
-      };
-      img.onerror = () => resolve(rawDataUrl);
-      img.src = rawDataUrl;
-    };
-    reader.onerror = () => resolve('');
-    reader.readAsDataURL(file);
+export const compressFormulaImageFile = async (file: File): Promise<string> => {
+  const res = await processMediaImageFile(file, {
+    maxEdge: 1920,
+    thumbMaxEdge: 320,
+    quality: 0.85,
+    persistToStorage: true,
   });
+  return res?.dataUrl || '';
+};
 
 export const parseHerbComposition = (raw: string | Herb[] | undefined): Herb[] => {
   if (Array.isArray(raw)) {

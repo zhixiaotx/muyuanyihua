@@ -13,7 +13,13 @@ import {
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { FormulaTemplate, Patient, VisitRecord } from '../types';
+import {
+  decryptBlobWithPassphrase,
+  encryptBytesWithPassphrase,
+  isEncryptedBinaryBlob,
+} from './hashUtil';
 import {
   countFormulaImages,
   formatCompositionText,
@@ -29,6 +35,13 @@ export interface ParsedImportResult {
   customFormulas?: FormulaTemplate[];
   imageCount: number;
   sourceFormat: string;
+  zipVerification?: {
+    verifiedAssetCount: number;
+    corruptedAssetCount: number;
+    missingAssetCount?: number;
+    migratedFromVersion?: number;
+    encrypted?: boolean;
+  };
 }
 
 const normalizeImportedFormulas = (raw: unknown): FormulaTemplate[] => {
@@ -151,6 +164,28 @@ const saveBlobToNativeDevice = async (
   }
 };
 
+const saveBlobToTauriUserDir = async (
+  blob: Blob,
+  filename: string
+): Promise<{ nativeUri?: string; savedLocation?: string; nativeError?: string }> => {
+  const safeName = filename.replace(/[\\/:*?"<>|]/g, '_');
+  try {
+    const base64Data = await blobToBase64(blob);
+    const savedPath = await invoke<string>('export_save_to_user_dir', {
+      filename: safeName,
+      bytesB64: base64Data,
+    });
+    return {
+      nativeUri: savedPath,
+      savedLocation: `本机目录「${savedPath}」`,
+    };
+  } catch (err) {
+    return {
+      nativeError: err instanceof Error ? err.message : '桌面/安卓原生目录保存失败',
+    };
+  }
+};
+
 export const ensureNativeSaved = async (
   payload: ExportedFilePayload
 ): Promise<ExportedFilePayload> => {
@@ -169,6 +204,23 @@ export const triggerDownload = (blob: Blob, filename: string): ExportedFilePaylo
     sizeLabel: formatByteSize(blob.size),
     isText: isTextExportFilename(filename),
   };
+
+  let tauriEnv = false;
+  try {
+    tauriEnv = isTauri();
+  } catch {
+    tauriEnv = false;
+  }
+
+  if (tauriEnv) {
+    payload.nativeSavePromise = saveBlobToTauriUserDir(blob, filename).then((res) => {
+      payload.nativeUri = res.nativeUri;
+      payload.savedLocation = res.savedLocation;
+      payload.nativeError = res.nativeError;
+      return payload;
+    });
+    return payload;
+  }
 
   if (Capacitor.isNativePlatform()) {
     payload.nativeSavePromise = saveBlobToNativeDevice(blob, filename).then((res) => {
@@ -207,7 +259,13 @@ export const triggerDownload = (blob: Blob, filename: string): ExportedFilePaylo
 export const redownloadExportedFile = async (
   payload: ExportedFilePayload
 ): Promise<ExportedFilePayload> => {
-  if (Capacitor.isNativePlatform()) {
+  let tauriEnv = false;
+  try {
+    tauriEnv = isTauri();
+  } catch {
+    tauriEnv = false;
+  }
+  if (tauriEnv || Capacitor.isNativePlatform()) {
     const updated = await ensureNativeSaved(triggerDownload(payload.blob, payload.filename));
     return updated;
   }
@@ -710,6 +768,31 @@ export const exportToJson = (
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
   return triggerDownload(blob, `${getExportPrefix(filePrefix)}_完整备份_${getDateTimeStamp()}.json`);
+};
+
+// 1b. SQLite + Assets Unified ZIP Bundle Export (app.db + assets/<sha256>.ext + manifest.json, optional AES-256-GCM passphrase)
+export const exportToSqliteZipBundle = async (
+  filePrefix?: string,
+  includeCustomFormulas = true,
+  passphrase?: string
+): Promise<ExportedFilePayload> => {
+  const { storageApi } = await import('./storageApi');
+  const rawBlob = await storageApi.exportZipBundle({ includeCustomFormulas });
+  const cleanPass = (passphrase || '').trim();
+  if (cleanPass) {
+    const encryptedBlob = await encryptBytesWithPassphrase(
+      new Uint8Array(await rawBlob.arrayBuffer()),
+      cleanPass
+    );
+    return triggerDownload(
+      encryptedBlob,
+      `${getExportPrefix(filePrefix)}_SQLite加密混合包_${getDateTimeStamp()}.enc.zip`
+    );
+  }
+  return triggerDownload(
+    rawBlob,
+    `${getExportPrefix(filePrefix)}_SQLite混合包_${getDateTimeStamp()}.zip`
+  );
 };
 
 // 2. TXT Export (exports strictly the 3 form sections + customFormulas + lossless embedded clean JSON)
@@ -2807,9 +2890,44 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
   );
 };
 
-// Parse binary files (.xlsx, .xls, .docx) including partitioned 3-section data & embedded images
-export const parseBinaryFileImport = async (file: File): Promise<ParsedImportResult> => {
+// Parse binary files (.zip, .enc.zip, .xlsx, .xls, .docx) including partitioned 3-section data & embedded images
+export const parseBinaryFileImport = async (
+  file: File,
+  options?: { includeCustomFormulas?: boolean; passphrase?: string }
+): Promise<ParsedImportResult> => {
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
+
+  // 0. Unified SQLite + Assets ZIP bundle (.zip / .enc.zip: app.db + assets/* + manifest.json)
+  if (ext === 'zip') {
+    const isEncrypted = await isEncryptedBinaryBlob(file);
+    const zipSourceBlob = isEncrypted
+      ? await decryptBlobWithPassphrase(file, (options?.passphrase || '').trim())
+      : file;
+    const { storageApi } = await import('./storageApi');
+    const res = await storageApi.importZipBundle(zipSourceBlob, {
+      includeCustomFormulas: options?.includeCustomFormulas !== false,
+    });
+    const visits = res.visits.map(normalizeVisitRecord);
+    const customFormulas = normalizeImportedFormulas(res.customFormulas || []);
+    const imgCount =
+      visits.reduce((sum, v) => sum + (v.images?.length || 0), 0) +
+      countFormulaImages(customFormulas);
+    return {
+      mode: 'structured',
+      patients: res.patients,
+      visits,
+      customFormulas,
+      imageCount: imgCount,
+      sourceFormat: isEncrypted ? '加密ZIP混合包(AES+DB+Assets)' : 'ZIP混合包(DB+Assets)',
+      zipVerification: {
+        verifiedAssetCount: res.verifiedAssetCount,
+        corruptedAssetCount: res.corruptedAssetCount,
+        missingAssetCount: res.missingAssetCount,
+        migratedFromVersion: res.migratedFromVersion,
+        encrypted: isEncrypted,
+      },
+    };
+  }
 
   // 1. Excel (.xlsx / .xls)
   if (ext === 'xlsx' || ext === 'xls') {

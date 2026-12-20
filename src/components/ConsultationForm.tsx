@@ -26,6 +26,7 @@ import {
   normalizeVisitRecord,
 } from '../utils/exportImport';
 import { formatFormulaForPrescription } from '../utils/formulaImport';
+import { compressConsultationImageFile } from '../utils/mediaProcessor';
 
 interface ConsultationFormProps {
   patients: Patient[];
@@ -180,47 +181,6 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
 
   const currentPatient = patients.find((p) => p.id === patientId);
 
-  const compressImageFile = (file: File): Promise<string> =>
-    new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const rawDataUrl = event.target?.result as string;
-        if (!rawDataUrl) {
-          resolve('');
-          return;
-        }
-        const img = new Image();
-        img.onload = () => {
-          const maxDim = 1400;
-          const w = img.naturalWidth || maxDim;
-          const h = img.naturalHeight || maxDim;
-          if (w <= maxDim && h <= maxDim && file.size <= 350 * 1024) {
-            resolve(rawDataUrl);
-            return;
-          }
-          const ratio = Math.min(maxDim / w, maxDim / h, 1);
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(w * ratio));
-          canvas.height = Math.max(1, Math.round(h * ratio));
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(rawDataUrl);
-            return;
-          }
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          try {
-            resolve(canvas.toDataURL('image/jpeg', 0.82));
-          } catch {
-            resolve(rawDataUrl);
-          }
-        };
-        img.onerror = () => resolve(rawDataUrl);
-        img.src = rawDataUrl;
-      };
-      reader.onerror = () => resolve('');
-      reader.readAsDataURL(file);
-    });
-
   const handleSectionImageUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
     setter: React.Dispatch<React.SetStateAction<string[]>>
@@ -229,7 +189,7 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
     if (!files || files.length === 0) return;
     const fileList = Array.from(files);
     e.target.value = '';
-    const encoded = (await Promise.all(fileList.map(compressImageFile))).filter(Boolean);
+    const encoded = (await Promise.all(fileList.map(compressConsultationImageFile))).filter(Boolean);
     if (encoded.length > 0) {
       setter((prev) => [...prev, ...encoded]);
     }
@@ -849,7 +809,7 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
           onClick={() => setPreviewModalImage(null)}
         >
           <div
-            className="relative max-w-4xl max-h-[92vh] flex flex-col items-center"
+            className="relative max-w-[96vw] max-h-[94dvh] flex flex-col items-center"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -864,7 +824,7 @@ export const ConsultationForm: React.FC<ConsultationFormProps> = ({
             <img
               src={previewModalImage}
               alt="放大查看病历图片"
-              className="max-w-full max-h-[82vh] rounded-2xl object-contain shadow-2xl border border-white/20"
+              className="max-w-full max-h-[86dvh] rounded-2xl object-contain shadow-2xl border border-white/20"
             />
             <div className="mt-3 flex items-center space-x-3 text-xs text-slate-300">
               <span>点击空白处关闭</span>

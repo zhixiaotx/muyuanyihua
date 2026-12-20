@@ -33,6 +33,10 @@ export default defineConfig(() => {
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+      exclude: ['@sqlite.org/sqlite-wasm'],
+    },
+    worker: {
+      format: 'es' as const,
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

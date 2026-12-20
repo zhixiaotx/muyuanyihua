@@ -93,8 +93,8 @@ export const NewPatientModal: React.FC<NewPatientModalProps> = ({
     submitLabel || (isEditing ? '保存档案修改' : '保存并开始看诊');
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-white rounded-2xl sm:rounded-3xl max-w-lg w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100">
+    <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-stretch justify-stretch p-0 overflow-hidden">
+      <div className="bg-white rounded-none w-full h-[100dvh] max-w-none max-h-[100dvh] flex flex-col shadow-none overflow-hidden border-0">
         <div className="bg-emerald-900 text-white px-5 sm:px-6 py-4 flex items-center justify-between shrink-0">
           <div className="flex items-center space-x-2">
             {isEditing ? (

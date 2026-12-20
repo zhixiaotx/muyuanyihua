@@ -114,8 +114,8 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-        <div className="flex h-[90vh] w-full max-w-4xl flex-col rounded-2xl bg-white shadow-2xl overflow-hidden border border-emerald-100">
+      <div className="fixed inset-0 z-50 flex items-stretch justify-stretch bg-black/60 p-0 backdrop-blur-xs overflow-hidden">
+        <div className="flex h-[100dvh] max-h-[100dvh] w-full max-w-none flex-col rounded-none bg-white shadow-none overflow-hidden border-0">
           {/* Header */}
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between bg-gradient-to-r from-emerald-800 to-teal-900 px-4 sm:px-6 py-3.5 sm:py-4 text-white gap-3">
             <div className="flex items-start sm:items-center space-x-3 w-full sm:w-auto min-w-0">

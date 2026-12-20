@@ -348,6 +348,7 @@
         </thead>
         <tbody>
           <tr><td><strong>JSON</strong></td><td>全量原汁原味备份、换机迁移首选</td><td>保留全部患者、医案、分区图片、自拟/导入方剂及方剂图，100% 无损极速恢复。</td></tr>
+          <tr><td><strong>ZIP 混合包</strong></td><td>内含真实 <code>app.db</code> + <code>assets/</code> 媒体目录 + <code>manifest.json</code></td><td>图片/视频按 SHA-256 哈希去重单独存放，不塞入数据库表；导入时自动校验哈希并隔离损坏文件。</td></tr>
           <tr><td><strong>TXT</strong></td><td>纯文本长期归档，任何记事本都能打开</td><td>同时兼容带 JSON 块的格式、旧版格式及纯文本手改 TXT 导入还原。</td></tr>
           <tr><td><strong>MD (Markdown)</strong></td><td>适用于 Obsidian / Typora 等笔记库</td><td>内嵌标准图文与自拟方章节，图文与原样导入两不误。</td></tr>
           <tr><td><strong>DOC / DOCX</strong></td><td>Word / WPS 排版打印、医疗文档留存</td><td>图文真嵌入正文，支持精确还原诊疗记录、处方、独立「患者备注」与自拟方图。</td></tr>
@@ -357,6 +358,9 @@
         </tbody>
       </table>
     </div>
+    <blockquote>
+      <strong>统一 <code>storageApi</code> 与多端 SQLite 架构提示：</strong>PC 桌面端通过 Tauri 原生 SQLite (<code>app.db</code>) + <code>assets/</code>（SHA-256 命名图片视频）、Web/H5 采用 <code>sqlite-wasm + OPFS</code>（微信平滑降级 IndexedDB）、Android Tauri Mobile 存入 App 私有目录。首次升级自动迁入后旧 IndexedDB 默认保留双保险，核对无误后可在「云同步中心 → 本地存储与快照」手动点击释放。
+    </blockquote>
 
     <h3>5.2 导出、导入操作步骤与「实时导入进度显示」</h3>
     <ol>

@@ -1,6 +1,26 @@
 # 沐源医话 - 智能中医电子医案系统 (TCM EHR System)
 
-> 专为中医师打造的极速检索与结构化医案管理系统。彻底解决传统纸质病历与通用笔记应用（如Word、微信群记事、散乱便签）杂乱无章、查找繁琐、复诊无法对比的临床痛点。提供秒级老患者检索、新患者一键建档（看诊页内亦可随时增补新患者且不丢失当前输入）、望闻问切四诊结构化录入、各模块自定义自由扩展、**舌苔照片与医院检查单本地私密存储与点击放大全屏预览**、**全项目删除操作二次确认安全弹窗（防误删）**、**262 首去重清洗后的《伤寒论》《金匮要略》及临床经典方剂库快速检索复制与加减**、**自拟方/验方 TXT、JSON、图片及手动录入导入（自动汇入经典方剂参考库，并随八大格式导入导出、本机时光机快照与云端加密同步全程同行）**、八大格式含图双向导入导出（JSON、DOC、DOCX、XLSX、CSV、Markdown、TXT、HTML，文件名自动带本地年月日时分秒）、AI智能辅助辨证、纯离线PWA原生体验、**移动端底部五等分悬浮导航栏与彻底消除横向滑块**，以及全平台一键部署支持（GitHub Pages `gh-pages` 分支、Cloudflare Pages、Vercel、Netlify、Linux 独立服务器、虚拟主机、Windows x32/x64 桌面端与 Android 原生 APK）。
+> 专为中医师打造的极速检索与结构化医案管理系统。彻底解决传统纸质病历与通用笔记应用（如Word、微信群记事、散乱便签）杂乱无章、查找繁琐、复诊无法对比的临床痛点。提供秒级老患者检索、新患者一键建档（看诊页内亦可随时增补新患者且不丢失当前输入）、望闻问切四诊结构化录入、各模块自定义自由扩展、**舌苔照片与医院检查单本地私密存储与点击放大全屏预览**、**全项目删除操作二次确认安全弹窗（防误删）**、**262 首去重清洗后的《伤寒论》《金匮要略》及临床经典方剂库快速检索复制与加减**、**自拟方/验方 TXT、JSON、图片及手动录入导入（自动汇入经典方剂参考库，并随八大格式导入导出、本机时光机快照与云端加密同步全程同行）**、ZIP 混合包（可选 `.enc.zip` AES-256-GCM 加密）与八大格式含图双向导入导出（JSON、DOC、DOCX、XLSX、CSV、Markdown、TXT、HTML，文件名自动带本地年月日时分秒）、AI智能辅助辨证、纯离线PWA原生体验、**移动端底部五等分悬浮导航栏与彻底消除横向滑块**，以及全平台多端架构支持（根目录 React 19 + Vite 全功能 Web/AI Studio 预览端、**`frontend-vue3-tauri/` Vue3 + Vite + Tauri 2 桌面端工程**、**`taro-vue3-miniapp/` 独立 Taro Vue3 一份代码输出微信小程序 + H5 工程**、GitHub Pages `gh-pages` 分支、Cloudflare Pages、Vercel、Netlify、Linux 独立服务器、虚拟主机、**Windows x32/x64 原生 NSIS `.exe` 与 `.msi` 安装包 + 便携压缩包**及 Android 原生 APK）。
+
+---
+
+## 🧱 零、所采用的技术栈（更改前 vs 更改后完整对比）
+
+为了方便零基础小白与二次开发者一眼看清本项目 **`v1.0.0` → `v2.0.0`** 的完整架构升级脉络，下表对比了**更改之前**与**更改之后**每一层的技术选型与升级收益：
+
+| 技术层面 | 更改之前（v1.0.0 架构） | 更改之后（v2.0.0 当前架构） | 升级收益与说明 |
+| :--- | :--- | :--- | :--- |
+| **Web 前端与在线预览** | React 19 + TypeScript + Vite + Tailwind CSS v4（`min-h-screen`，固定居中卡片弹窗 `max-w-2xl/4xl`） | **React 19 + TypeScript + Vite 8 + Tailwind CSS v4**（`min-h-[100dvh]` + 全部 9 大主模态窗口 `100dvh` 贴合实际设备窗口全屏自适应，副标题同步升级为 `SQLite + 哈希去重存储 · AI智能辨证`） | 手机、安卓 WebView、平板与电脑桌面端窗口完全自适应，彻底避免底部被地址栏裁切 |
+| **桌面端前端 / 原生壳** | 仅提供便携 `.zip` 静态包（双击 `.bat` 拉起 `npx serve`） | **Tauri 2（Rust）原生桌面端 + 独立 `frontend-vue3-tauri/`（Vue 3 + Vite 6 + Tailwind v4）工程**（与 React 预览端并行共存，手动 CI 可选 `react` / `vue3`） | 真正具备原生桌面窗口、系统目录直存与离线 SQLite v2，摆脱对浏览器或 Node 环境的依赖 |
+| **微信小程序 + H5 端** | 无独立小程序工程（仅在网页端做微信 UA 嗅探降级） | **独立 `taro-vue3-miniapp/`（Taro 3.6 + Vue 3 + TypeScript + Sass）**：一份代码同时输出微信小程序（`dist/`）与相对路径 hash 路由 H5（`dist-h5/`） | 无需维护两套移动端代码；图片落盘 `wx.env.USER_DATA_PATH/assets/`，H5 兼容任意二级子目录 |
+| **Android 移动端** | Capacitor 9 + Gradle + 原生 OkHttp `WebDavHttpPlugin` | **Capacitor 9（固定正式签名 APK + OkHttp `WebDavHttpPlugin`）+ Tauri 2 Mobile 原生 SQLite 适配（`adapter-sqlite-capacitor.ts` / `adapter-sqlite-tauri.ts`）** | 双通道兼容，App 私有沙盒目录存储免外置存储权限且不泄漏 |
+| **本地数据库与架构** | 浏览器单一 IndexedDB（图片 Base64 直接塞进记录行内） | **统一 `storageApi` 跨平台存储层 + SQLite v2（`PRAGMA user_version = 2` 幂等迁移）**：PC/Android Tauri 用 Rust `rusqlite`（`app.db`），Web/H5 用 `@sqlite.org/sqlite-wasm`（Web Worker + 零 COOP/COEP `installOpfsSAHPoolVfs`）+ OPFS，小程序用 `wx-miniprogram` 沙盒，旧环境自动降级 IndexedDB | 结构化索引与媒体二进制彻底分离（新增 `assets` 表与 `thumb_hash`/`file_size`/`remote_url`），旧 IndexedDB 非破坏性保留作双保险 |
+| **图片与媒体处理** | 各表单分散压缩（Canvas 1400px JPEG），重复上传重复存 Base64 | **统一 `mediaProcessor.ts` 管线**：Canvas 等比压缩至 `≤1920px` WebP/JPEG（q=0.85）+ `≤320px` 缩略图（q=0.72），压缩后计算 `SHA-256` 哈希去重落盘 `assets/<hash>.<ext>`，并经 `sniffMimeFromBytes` 魔数校验真实格式 | 体积更小、清晰度更高、相同图片只存一份，杜绝后缀伪造与内存暴涨 |
+| **备份导出与加密** | 本地八大格式导出（JSON / TXT / MD / DOC / DOCX / XLSX / CSV / HTML），合并/覆盖两种导入模式 | **保留八大格式 + 新增 SQLite 混合 ZIP 包（`app.db + assets/* + manifest.json`）与可选 AES-256-GCM 加密 `.enc.zip`（PBKDF2 100k）**；导入新增**「保留本机跳过重复」**第三种冲突策略与缺失媒体审计（`missingAssetCount`）；PC Tauri 新增 `export_save_to_user_dir` 直存 `下载/沐源医话/` | 换机归档更安全、大容量含图恢复更快，防止加密包泄露与重复数据误覆盖 |
+| **云端加密同步** | WebDAV / S3 + AES-256-GCM，主要依赖时间戳 LWW 合并与整包 JSON 上传（`muyuan-sync-bundle.json`） | **哈希优先内容指纹比对**（忽略设备时钟误差）+ **`assets/<hash>.<ext>` 增量去重上传与 `muyuan-assets-manifest.json`**（保留内联 JSON 包 `muyuan-ehr-sync(.enc).json` 作降级兜底）+ 双独立方剂开关 + 本机 15 份时光机快照 | 不怕多设备系统时间不一致，重复图片无需反复上传 |
+| **后端与 AI 代理** | Express 4（`server.ts`）+ `@google/genai` + 多模型 OpenAI 兼容网关 | **沿用 Express 4 + `tsx` 全栈代理**（`/api/ai/analyze-case`、`/api/ai/chat`），所有 API Key 仅存本机 `localStorage` | 隐私密钥绝不上云、绝不写入导出备份文件 |
+| **CI/CD 与安装包构建** | GitHub Actions 推送 `gh-pages` + 仅打包 Windows 便携 `.zip` + Android APK | **GitHub Actions 新增 `build-windows-tauri-installers` 矩阵流水线**，并行构建 **`x86_64-pc-windows-msvc`（x64）** 与 **`i686-pc-windows-msvc`（x32）** 原生 **NSIS `-setup.exe` 与 `.msi` 安装包**（自动同步 `tauri.conf.json` 版本号），保留便携 `.zip`、Android APK 与 `gh-pages` 部署 | 真正实现 Web + 桌面原生安装包（x32/x64）+ 安卓 APK 一键自动构建发布 |
+| **文档与 PDF 生成** | 手写固定中文字体路径生成 PDF（易报 `ENOENT`） | **Markdown / HTML / PDF 三版联动 + `scripts/generate_pdf.cjs` 多字体候选自动探测**（`arphic` / `NotoSansCJK` / `wqy-zenhei` / `unifont.otf`），同步输出至根目录与 `public/` | 任意 Linux / 容器环境都能稳定产出无乱码中文操作手册 |
 
 ---
 
@@ -19,10 +39,52 @@
 │   └── merge_all_formulas.py     # 【经典方剂去重清洗合并脚本】自动解析 /data 下 8 份《伤寒论》《金匮要略》原始 JSON，统一异体字与别名、合并补充字段、按原方提取药味剂量并生成总 JSON 与前端库 `src/data/classicFormulas.json`。
 ├── .github/
 │   └── workflows/
-│       └── deploy.yml            # 【GitHub Actions 自动化流水线】CI/CD 构建脚本：代码推送到 main/master 分支时，自动递增版本号（如 v1.0.1 → v1.0.2）并生成升级日志，打包推送前端至 gh-pages 分支部署网页端，同时自动打包 Windows x32/x64 桌面压缩包（含应用图标与一键启动脚本）及注入原生应用图标、`WebDavHttpPlugin`（OkHttp 原生支撑 WebDAV `PROPFIND`/`MKCOL` 协议）、固定正式签名与 Google Maven Central 镜像防 429 重试的 Android APK 并直接发布到仓库右侧的 GitHub Releases。
+│       └── deploy.yml            # 【GitHub Actions 自动化流水线】CI/CD 构建脚本：代码推送到 main/master 分支时，自动递增版本号并生成升级日志，①先打包相对路径前端产物推送至 `gh-pages` 分支部署网页端；②通过矩阵构建 **Windows x64 (`x86_64-pc-windows-msvc`) 与 Windows x32 (`i686-pc-windows-msvc`) 原生 Tauri 安装包（NSIS `-setup.exe` + `.msi`）**（手动触发时支持可选 `react`/`vue3` 前端工程）；③打包 Windows x32/x64 便携压缩包（含图标与一键启动脚本）；④打包注入原生图标、`WebDavHttpPlugin`、固定正式签名与 Maven 镜像防 429 重试的 Android APK，全部自动发布到 GitHub Releases。
 ├── assets/
 │   └── android/
 │       └── mipmap-*/             # 【Android 原生应用桌面图标集】48px–192px（mdpi 到 xxxhdpi）五套标准分辨率的“沐源医话”翡翠金葫芦草药桌面图标（ic_launcher.png / ic_launcher_round.png / ic_launcher_foreground.png），在 CI 编译 APK 时自动写入安卓工程。
+├── src-tauri/                    # 【Tauri 2 跨平台原生桌面与安卓移动端工程目录】
+│   ├── Cargo.toml                # 【Rust 依赖清单】声明 `tauri 2`、`rusqlite`（内嵌原生 SQLite）、`sha2`、`zip`、`base64`、`serde_json` 与 `fs`/`http`/`dialog` 插件。
+│   ├── build.rs                  # 【Tauri 构建脚本】编译期调用 `tauri_build::build()` 生成 Windows 资源、图标清单与权限能力绑定。
+│   ├── tauri.conf.json           # 【Tauri 应用主配置】配置窗口尺寸、产品名称 `沐源医话`、包名 `com.tcm.clinic.ehr` 与前端构建目录 `../dist`（可切换至 `../frontend-vue3-tauri/dist`）。
+│   ├── icons/                    # 【Tauri 多平台原生图标集】`icon.ico`、`icon.png`、`32x32.png`、`128x128.png`、`128x128@2x.png`，供 Windows 安装包与窗口图标使用。
+│   ├── capabilities/default.json # 【Tauri 权限能力声明】授权窗口执行本地 SQLite Commands、`$APPDATA`/`$DOCUMENT`/`$DOWNLOAD`/`$APPCACHE` 文件访问及免跨域 HTTP 请求。
+│   └── src/
+│       ├── main.rs               # 【Desktop 桌面入口】Windows/macOS/Linux 桌面端启动入口，调用 `lib::run()`。
+│       └── lib.rs                # 【Rust 原生 SQLite v2 + SHA-256 资产命令引擎】兼容 PC 桌面与 Android Tauri Mobile：维护 `SCHEMA_VERSION = 2`（`assets` 索引表 + `thumb_hash`/`file_size`/`remote_url` 幂等迁移）；提供 `storage_init`、`storage_query`、`storage_exec`、`storage_run_batch`、`storage_save_asset`（魔数 MIME 探测 + SHA-256 去重）、`storage_read_asset`、`storage_delete_asset`、`storage_list_assets`、`storage_export_zip`、`storage_import_zip`（自动迁移与缺失审计）及 `export_save_to_user_dir`（导出文件直存 `下载/沐源医话/` 或 `文档/沐源医话/`）。
+├── frontend-vue3-tauri/          # 【Vue 3 + Vite + Tauri 2 前端独立工程】复用根目录 `src-tauri/` 原生 SQLite v2 命令，与根目录 React 预览版并行共存互不干扰
+│   ├── package.json              # 【Vue3 前端依赖清单】声明 `vue 3`、`@tauri-apps/api`、`@vitejs/plugin-vue` 与 `tailwindcss v4`。
+│   ├── vite.config.ts            # 【Vue3 Vite 构建配置】配置 `base: './'` 相对路径、Tailwind v4 插件与 1420 端口开发服务。
+│   ├── tsconfig.json             # 【Vue3 TS 配置】覆盖 `src/**/*.ts` 与 `src/**/*.vue`。
+│   ├── index.html                # 【Vue3 单页入口 HTML】移动端 viewport 适配并挂载 `/src/main.ts`。
+│   ├── README.md                 # 【Vue3 + Tauri 使用说明】介绍本地启动及切换 `src-tauri/tauri.conf.json` 打包步骤。
+│   └── src/
+│       ├── main.ts               # 【Vue3 入口】初始化应用并加载全局样式。
+│       ├── style.css             # 【Vue3 全局样式】引入 Tailwind v4 并隐藏右侧/底部视觉滚动条。
+│       ├── storageApi.ts         # 【Vue3 + Tauri 统一存储桥接】原生壳内直调 Rust `storage_*` 与 `export_save_to_user_dir`，纯浏览器自动降级 `localStorage`。
+│       └── App.vue               # 【Vue3 工作台主页面】实现患者建档、实时检索、SQLite 状态查看与 Tauri 原生 JSON 导出。
+├── taro-vue3-miniapp/            # 【Taro 3.6 + Vue 3 独立跨端工程：一份代码输出微信小程序 + H5】
+│   ├── package.json              # 【Taro 依赖与脚本】内置 `dev:weapp` / `build:weapp` / `dev:h5` / `build:h5` 四条命令。
+│   ├── project.config.json       # 【微信开发者工具配置】指向 `dist/` 编译产物（上线前替换 `touristappid` 为正式 AppID）。
+│   ├── tsconfig.json             # 【Taro TS 配置】配置 `@/*` 别名与源码范围。
+│   ├── babel.config.js           # 【Babel 转译配置】启用 `babel-preset-taro`（`framework: 'vue3'`）。
+│   ├── README.md                 # 【小程序与 H5 双端上手说明】小白可照着导入微信开发者工具或构建 H5。
+│   ├── config/
+│   │   ├── index.ts              # 【Taro 核心双端配置】小程序输出 `dist/`，H5 输出 `dist-h5/` 并启用 `publicPath: './'` 相对路径与 `hash` 路由。
+│   │   ├── dev.ts                # 【开发环境配置】控制开发日志与调试输出。
+│   │   └── prod.ts               # 【生产环境配置】控制打包压缩与生产优化。
+│   └── src/
+│       ├── index.html            # 【Taro H5 入口 HTML】适配移动端安全区与全面屏 `viewport-fit=cover`。
+│       ├── app.ts                # 【Taro Vue3 根实例】挂载小程序与 H5 生命周期入口。
+│       ├── app.config.ts         # 【Taro 全局页面与底部 TabBar 配置】注册档案检索、开方看诊、经典方剂、备份同步 4 个页面。
+│       ├── app.scss              # 【Taro 全局翡翠主题样式】基于 `rpx` 自适应不同手机屏幕宽度。
+│       ├── types/ehr.ts          # 【小程序与 H5 共享类型】与主项目一致的患者、医案、方剂与备份包数据结构。
+│       ├── utils/storage.ts      # 【跨端沙盒存储层】小程序写入 `wx.env.USER_DATA_PATH/assets/` + `FileSystemManager`，H5 自动降级 `localStorage`，支持 JSON 备份导入导出。
+│       └── pages/
+│           ├── index/            # 【档案检索与快速建档页】`index.vue` + `index.config.ts`。
+│           ├── consult/          # 【开方看诊录入页】`index.vue` + `index.config.ts`（图片在上/文字在下、拍照选图存 `assets/`、独立患者备注）。
+│           ├── formulas/         # 【经典方剂与自拟方页】`index.vue` + `index.config.ts`（预览经方并支持新增自拟方）。
+│           └── backup/           # 【存储统计与 JSON 备份页】`index.vue` + `index.config.ts`（查看存储引擎与剪贴板导出/恢复）。
 ├── capacitor.config.json         # 【移动端跨平台配置文件】Capacitor 原生打包配置，指定应用包名（com.tcm.clinic.ehr）、应用名（沐源医话）及将 dist 构建产物打包为 Android 原生 APK 的映射规则。
 ├── .env.example                  # 【环境变量模板文件】记录大模型辅助接口密钥配置（如 GEMINI_API_KEY），供开启 AI 智能辨证分析时参考。
 ├── .gitignore                    # 【Git 版本控制忽略清单】配置提交代码时自动忽略 node_modules、dist、.env 及私钥文件（切勿提交 *.jks）。
@@ -30,41 +92,54 @@
 ├── server.ts                     # 【全栈 Express 后端与 AI 代理服务】在开发环境挂载 Vite 中间件，在生产环境托管 dist/ 并提供 `/api/ai/analyze-case` 与 `/api/ai/chat` 多模型安全代理接口（API Key 仅走服务端/本地配置）。
 ├── index.html                    # 【单页面入口 HTML 文件】定义页面标题、视口缩放适配、多端图标（./favicon.ico、./favicon-32x32.png、./apple-touch-icon.png）、PWA 清单（./manifest.webmanifest）、分享预览大图（./app-banner.jpg）及 React 挂载根节点（<div id="root">）。
 ├── metadata.json                 # 【平台应用元数据声明】记录应用在 AI Studio 平台中的名称、描述以及声明大模型服务器调用权限。
-├── package.json                  # 【项目依赖与脚本管理文件】声明核心依赖库（React 19、Tailwind CSS、Capacitor、Lucide 图标库、Google GenAI、xlsx、docx、jszip 等）、许可声明（`SEE LICENSE IN LICENSE`）及 `dev` / `build` / `start` / `lint` 脚本。
+├── package.json                  # 【项目依赖与脚本管理文件】声明核心依赖库（React 19、Tailwind CSS、@tauri-apps/api、Capacitor、@sqlite.org/sqlite-wasm、Lucide 图标库、Google GenAI、xlsx、docx、jszip 等）、许可声明（`SEE LICENSE IN LICENSE`）及 `dev` / `build` / `start` / `lint` 脚本。
 ├── bun.lock                      # 【依赖版本锁定文件】锁定安装包的精确版本，确保不同电脑或云端流水线装出的依赖一致不出错。
 ├── tsconfig.json                 # 【TypeScript 编译器配置】定义代码强类型检查规则、ESNext 编译目标及 `@/*` 路径别名映射。
-├── vite.config.ts                # 【Vite 现代构建配置】核心配置了 `base: './'` 相对路径，确保在 GitHub Pages 二级子目录或任意服务器部署时，静态资源绝不会出现 404 错误。
+├── vite.config.ts                # 【Vite 现代构建配置】核心配置了 `base: './'` 相对路径、`worker: { format: 'es' }` 以及 `optimizeDeps.exclude: ['@sqlite.org/sqlite-wasm']`，确保在 GitHub Pages 二级子目录或任意服务器部署时，Web Worker 与 `sqlite3.wasm` 二进制文件绝不会出现 404 错误。
 ├── public/                       # 【原生静态公共资源目录】包含浏览器 Favicon（`favicon.ico`、`favicon-32x32.png`）、iOS 桌面图标（`apple-touch-icon.png`）、PWA 桌面应用图标（`icon-192.png`、`icon-512.png`）、PWA 配置文件（`manifest.webmanifest`）、分享封面图（`app-banner.jpg`）及同步存放的操作手册副本。
 └── src/                          # 【源代码核心目录】
     ├── assets/images/            # 【应用内嵌视觉资源目录】存放高清“沐源医话”品牌 Logo 图标与中医工作台横幅插画，由 Vite 自动打包压缩进前端产物。
     ├── data/
     │   └── classicFormulas.json  # 【经典方剂结构化总库】由 `merge_all_formulas.py` 自动清洗去重生成的 257 首《伤寒论》《金匮要略》全量结构化 JSON（直接供前端打包使用）。
-    ├── App.tsx                   # 【全局根组件与状态中枢】统筹管理患者数据状态（patients）、医案状态（visits）、自拟/导入方剂状态（customFormulas）、IndexedDB 本地持久化同步、视图切换（检索页/看诊表单页）及全局弹窗（新建患者、历史医案、经典方库、备份导出、云同步、AI 助手与设置、三端说明书）。
+    ├── App.tsx                   # 【全局根组件与状态中枢】统筹管理患者数据状态（patients）、医案状态（visits）、自拟/导入方剂状态（customFormulas）、统一存储引擎水合与自动持久化、旧版 IndexedDB → SQLite 升级进度条与 `beforeunload` 防关闭拦截、视图切换（检索页/看诊表单页）及全局弹窗（新建患者、历史医案、经典方库、备份导出、云同步、AI 助手与设置、三端说明书）。
     ├── main.tsx                  # 【React 渲染入口文件】引入全局样式并使用 ReactDOM 将根组件 App 挂载至 index.html 的 root 节点。
     ├── index.css                 # 【全局样式核心表】引入 Tailwind CSS 样式引擎，配置隐藏视觉滚动条（无右侧/底部滑块）以及完整 A4 多页 `@media print` 病历打印样式。
     ├── types.ts                  # 【TypeScript 数据模型定义】严谨定义 Patient（患者档案）、VisitRecord（医案记录、`advice` 患者备注与分区图片 `sectionImages`）、Herb（中药药味克数）、FormulaTemplate（含原方剂量 `rawDosage`、现代折算 `modernDosage`、原文 `originalText`、自拟标记 `isCustom`、图片数组 `images` 及时间戳）、TombstoneRecord（支持 `patient` / `visit` / `formula` 删除墓碑）、CloudSyncConfig（含 `syncExportCustomFormulas` 与 `syncImportCustomFormulas` 独立开关）与 LocalSnapshot（含 `formulaCount`）。
     ├── mockData.ts               # 【开箱即用初始数据与全量方剂入口】内置全新虚构演示档案（林清远、周明轩、陈舒宁等）与按时间顺排的新版三段式示例医案（`v-1`～`v-4`），并全量导入 `src/data/classicFormulas.json` 与高频临床名方组成 262 首完整经典方剂库。
     ├── utils/                    # 【工具函数模块】
     │   ├── aiApiConfig.ts        # 【多模型 AI 接口本地配置管理】管理 Google Gemini、DeepSeek、硅基流动、通义千问及自定义 OpenAI 兼容网关配置，所有 API Key 严格保存在本地 `localStorage`，绝不上云、绝不写入导出备份。
-    │   ├── formulaImport.ts      # 【自拟方与导入方剂解析工具】提供 UTF-8 / GB18030 自动解码、方剂图片前端 Canvas 等比高清压缩（最长边 1400px / JPEG 0.82）、药味剂量智能拆解、方剂格式化插入处方文本，以及多格式导入解析（JSON 单方/数组/包装对象、内嵌 `<!--MUYUAN_FORMULAS_JSON_START-->` 块、结构化多方 TXT、纯文本单方 TXT 与图片去重）。
-    │   ├── storageEngine.ts      # 【Moodiary 风格大容量本地存储引擎】基于 IndexedDB (`muyuan_ehr_db_v2`，`DB_VERSION = 2`) 持久化患者、医案、自拟/导入方剂（`custom_formulas` 表，安全平滑升级不清空旧数据）、图片与删除墓碑，自动无损迁移旧版 LocalStorage（含 `muyuan_custom_formulas_v1`），内置最多 15 份本机“时光机快照”（含方剂与方剂图片统计）防误删回滚。
-    │   ├── cloudSync.ts          # 【多协议云端加密同步引擎】内置 WebDAV（坚果云/Alist/Nextcloud/NAS）与 S3/MinIO/R2/OSS（纯 WebCrypto AWS SigV4 签名），支持 AES-256-GCM + PBKDF2 端到端信封加密、基于时间戳的 LWW 双向增量合并（患者、医案与自拟/导入方剂同步，含 `formula:<id>` 删除墓碑防幽灵复活）、全过程 `onProgress` 实时阶段与进度回调，并完整尊重“上传/备份方剂”与“拉取/导入方剂”双独立开关（取消导入开关时完整保护本机现有方剂）；安卓 APK 优先调用原生 OkHttp `WebDavHttp` 插件完美执行 `PROPFIND`/`MKCOL`/`PUT`/`GET`，并在纯 `CapacitorHttp`（`HttpURLConnection`）环境自动降级为 `GET`/`OPTIONS` 探针与自动补全坚果云 `/dav` 及中文目录 URI 编码。
-    │   └── exportImport.ts       # 【全格式含图导入导出引擎】封装 JSON、DOC、DOCX、XLSX、CSV、Markdown (.md)、TXT、HTML 八大格式双向解析与生成；全程同步导出/还原患者、医案、舌苔/检查单图片及**自拟/导入方剂与方剂图片**（TXT 兼容新旧标记及纯文本兜底、CSV 使用 `###MUYUAN_CUSTOM_FORMULAS###` 独立分区、XLSX 使用 5 个工作表并对图片 Base64 按 30,000 字符分片、DOCX 生成 `[自拟方剂]` 段落与 `ImageRun` 图片）；在安卓 APK 中自动调用 `@capacitor/filesystem` 写入手机 `Documents/沐源医话/` 并联动 `@capacitor/share` 调起原生系统分享。
+    │   ├── formulaImport.ts      # 【自拟方与导入方剂解析工具】提供 UTF-8 / GB18030 自动解码、委托 `mediaProcessor.ts` 压缩并哈希去重方剂图片、药味剂量智能拆解、方剂格式化插入处方文本，以及多格式导入解析。
+    │   ├── mediaProcessor.ts     # 【统一图片压缩与缩略图管线】前端 Canvas 等比压缩至 `≤1920px` WebP/JPEG（q=0.85）并同步生成 `≤320px` 缩略图（q=0.72），对压缩后二进制计算 `SHA-256` 提前调用 `storageApi.saveAsset` 去重落盘。
+    │   ├── hashUtil.ts           # 【SHA-256 指纹、魔数 MIME 探测与 E2EE 工具】基于 WebCrypto 计算媒体 `SHA-256`、`sniffMimeFromBytes` 文件头魔数识别真实格式，并提供 `PBKDF2 100k + AES-256-GCM` 二进制包加密/解密（支撑 `.enc.zip`）。
+    │   ├── opfsUtil.ts           # 【OPFS 浏览器私有文件系统与微信嗅探】检测浏览器 OPFS 支持并自动将微信内置浏览器（`MicroMessenger`）安全降级为 IndexedDB，管理浏览器沙盒 `/muyuan_ehr/assets/<sha256>.<ext>` 独立媒体文件与 `app.db`（兼容读取旧 `muyuan.db`）持久化。
+    │   ├── storageAdapter.ts     # 【底层平台存储引擎调度 (`IStorageAdapter`)】启动时按运行环境动态按需加载最佳引擎：**Tauri PC / Android Tauri Mobile** 用原生 SQLite、**Web / H5** 用 `sqlite-wasm + OPFS`、**Capacitor Android** 用 `sqlite-capacitor`、**微信小程序**用 `wx-miniprogram`、**老旧浏览器/微信 WebView** 自动平滑降级 `indexeddb`。
+    │   ├── storageApi.ts         # 【统一跨平台存储接口 `storageApi`】面向全应用暴露标准化异步 API（患者/医案/方剂 CRUD、图片/视频 `saveAsset`/`getAssetBlob`、云同步配置与日志、本机快照、统计与 `exportZipBundle`/`importZipBundle`），彻底隔离各平台实现差异。
+    │   ├── sqliteWorker.ts       # 【SQLite-Wasm Dedicated Worker 引擎】在 Web 独立后台线程运行 `@sqlite.org/sqlite-wasm` 不阻塞 UI 渲染，优先启用无需 COOP/COEP 响应头的 `installOpfsSAHPoolVfs`，内置 `SCHEMA_VERSION = 2`（`assets` 索引表 + `thumb_hash`/`file_size`/`remote_url` 幂等迁移），图片/视频仅存哈希绝不塞入 Base64。
+    │   ├── sqliteAdapterCore.ts  # 【Web/Capacitor SQLite 共用内核】封装原子事务保存、魔数 MIME 校验、`assets` 表写入、缺失媒体审计（`missingAssetCount`）与孤儿文件垃圾回收，并实现含真实 `app.db` + `assets/` + `manifest.json` 的 ZIP 混合包导出及校验导入。
+    │   ├── adapter-sqlite-tauri.ts # 【PC & 安卓 Tauri 原生 SQLite 适配器】通过 `@tauri-apps/api/core` 的 `invoke` 调用 Rust `#[tauri::command]` 直接操作原生 `rusqlite` 数据库（`app.db`）与本地/安卓 App 私有目录 `assets/`（图片与视频 SHA-256 命名），零 Web Worker 开销且由 Rust 原生直接打包/校验 ZIP 恢复包。
+    │   ├── adapter-sqlite-web.ts # 【Web 端 SQLite-Wasm + OPFS 适配器】将 `SqliteAdapterCore` 与浏览器 `OPFS` 独立媒体目录对接。
+    │   ├── adapter-sqlite-capacitor.ts # 【Capacitor 安卓备用适配器】通过 `@capacitor/filesystem` 将 `app.db` 存于 `Directory.Data/muyuan_db/`，并将去重媒体存于 `Directory.Data/muyuan_assets/`。
+    │   ├── adapter-wx-miniprogram.ts # 【微信小程序沙盒适配器】在小程序运行时通过 `wx.env.USER_DATA_PATH/assets` + `FileSystemManager` 落盘媒体，结合 `wx.getStorageSync/setStorageSync` 维护结构化索引。
+    │   ├── adapter-indexeddb.ts  # 【IndexedDB 兼容降级适配器】供微信内置浏览器与不支持 OPFS 的环境安全兜底运行，并同样支持魔数 MIME 识别、缺失媒体审计、ZIP 混合包与全部云同步功能。
+    │   ├── migrate-indexed-to-sqlite.ts # 【非破坏性 IndexedDB → SQLite 迁移工具】启动发现 SQLite 为空且旧版 `muyuan_ehr_db_v2` 有数据时，在原子事务内拆分结构化病历与去重图片二进制迁入 SQLite，**绝不自动删除旧 IndexedDB** 直至用户在存储中心手动确认释放。
+    │   ├── storageEngine.ts      # 【存储兼容门面 (Facade)】统一导出 `storageApi` 并向下兼容原有具名辅助函数，无缝衔接既有业务模块。
+    │   ├── cloudSync.ts          # 【多协议云端加密同步引擎】优先比对去时间戳的内容哈希指纹，增量去重上传独立媒体至 `assets/<hash>.<ext>` 并更新 `muyuan-assets-manifest.json`（保留内联 JSON 包作降级兜底）；内置 WebDAV（坚果云/Alist/Nextcloud/NAS）与 S3/MinIO/R2/OSS（纯 WebCrypto AWS SigV4 签名）、AES-256-GCM 端到端加密、双独立开关及安卓原生 OkHttp `WebDavHttp` 通道。
+    │   └── exportImport.ts       # 【全格式含图导入导出引擎】封装 **SQLite 混合 ZIP 包（可选 AES-256-GCM `.enc.zip`）** 及八大格式双向解析与生成；PC Tauri 端调用 `export_save_to_user_dir` 直存 `下载/沐源医话/` 或 `文档/沐源医话/`，安卓端写入 `Documents/沐源医话/` 并联动原生系统分享。
     └── components/               # 【业务组件库】
         ├── Navbar.tsx            # 【顶部桌面导航栏】展示品牌 Logo 图片、“沐源医话”名称与自动版本号徽章、在案患者统计、AI 助手、方剂库、导入导出、云同步直达入口与“说明书”按钮（手机端精简保持一行完整显示）。
         ├── MobileBottomNav.tsx   # 【移动端底部常驻导航栏】专为手机触屏与单手拇指操作设计，采用五等分底部对齐网格，“开方看诊”圆形按钮上移浮出且文字齐平不截断，包含“检索档案”、“新建患者”、“开方看诊”、“经典方剂”、“多端备份”。
         ├── PatientSearch.tsx     # 【首页患者检索工作台】顶部融合中医数字诊室插画横幅，支持姓名、拼音首字母、手机号、标签秒级检索；下方采用仿微信通讯录简洁 UI，仅展示患者头像图片与姓名，点击直达完整医案。
         ├── ConsultationForm.tsx  # 【新版看诊与方剂录入表单】支持表单内随手新增患者不丢草稿；采用精简结构——“诊疗记录”（图片导入在上、文字输入在下）、“处方用药与医嘱”（顶部内置实时方剂搜索框并标示 `自拟/导入` 与图片数徽章、提供「导入方剂/自拟方」「图片存方」与「全部经方库」快捷入口）以及独立“患者备注栏”（记录遗漏事项、服药注意事项、忌口与复诊提醒），内置前端高清自动压缩、点击图片全屏放大预览、删除图片二次确认弹窗，并集成后端代理 AI 辨证参考。
-        ├── ImportProgressBanner.tsx # 【统一导入状态与实时进度条组件】贯穿多格式备份导入、方剂导入与云端/快照恢复三大入口，实时呈现「开始导入 → 读取解析 → 正在导入 → 导入成功 / 导入失败」四阶段步骤条、动态百分比进度与详细数量/报错说明，并在导入期间防重复误触。
+        ├── ImportProgressBanner.tsx # 【统一导入状态与实时进度条组件】贯穿多格式备份导入、方剂导入、数据库无损迁移与云端/快照恢复入口，实时呈现「开始导入 → 读取解析 → 正在导入 → 导入成功 / 导入失败」四阶段步骤条、动态百分比进度与详细数量/报错说明，并在导入期间防重复误触。
         ├── FormulaImportModal.tsx# 【方剂与自拟方导入弹窗】三标签交互界面：① `TXT / JSON 导入`（多选文件自动解码、粘贴文本实时解析预览）；② `图片 / 拍照存方`（多图上传、手机后置摄像头直拍、元信息录入与全屏灯箱预览）；③ `手动自拟方`（结构化录入方名/分类/来源/组成/主治/煎服法/禁忌与附图）；内置实时导入进度状态条，支持勾选“保存后同时插入当前处方栏”。
-        ├── ConfirmModal.tsx      # 【全局高危删除确认弹窗】替代原生 `window.confirm`（避免 iframe/APK 中被拦截），在删除患者、医案记录、自拟/导入方剂、诊疗图片、本机快照或清空日志时统一弹出优雅确认对话框。
+        ├── ConfirmModal.tsx      # 【全局高危删除确认弹窗】替代原生 `window.confirm`（避免 iframe/APK 中被拦截），在删除患者、医案记录、自拟/导入方剂、诊疗图片、本机快照、清空日志或释放旧版 IndexedDB 时统一弹出优雅确认对话框。
         ├── NewPatientModal.tsx   # 【新建患者档案弹窗】收集患者姓名、性别、年龄、手机号、临床标签、药物过敏史与住址，自动写入本地建档日期并支持自定义保存按钮文案。
         ├── PatientHistoryModal.tsx # 【历史医案时间轴弹窗】按就诊时间倒序回溯历次看诊过程；卡片顶部统一样式展示就诊类型、时间与顺排编号（`V001`、`V002`…，悬停可查原始 ID），并与上方患者档案卡片按钮风格对齐；详情内与录入页保持一致（诊疗图片在上、文字在下，独立显示「患者备注」卡片）；支持修改、安全删除、图片灯箱放大、A4 打印与单患者八大格式含图导出（内设勾选框按需附带自拟/导入方剂与图片）。
         ├── FormulaLibraryModal.tsx # 【经典方剂参考库弹窗】内置全部 262 首清洗合并后的《伤寒论》《金匮要略》及临床名方，并实时合并展示用户导入/自拟方剂；支持「自拟/导入」专属筛选与实时数量统计、顶栏一键「导入方剂」、图片缩略图网格与点击全屏灯箱放大、仲景原文展开、使用禁忌、一键复制方剂以及仅针对自拟/导入方剂的安全删除确认。
         ├── AIAssistantModal.tsx  # 【智能中医助手对话弹窗】支持临床问答与方证讨论，调用后端 `/api/ai/chat` 代理并使用当前选中的本地模型配置，已针对手机端顶栏换行与触控进行适配。
         ├── AiSettingsModal.tsx   # 【多模型 AI 接口设置弹窗】支持添加、编辑、切换与删除多组 AI 模型配置（Gemini / DeepSeek / 硅基流动 / 通义千问 / 自定义 OpenAI 兼容网关），已针对移动端单列排版优化。
-        ├── BackupRestoreModal.tsx  # 【数据备份与多格式导入导出弹窗】支持一键导出与导入 JSON、DOC、DOCX、XLSX、CSV、Markdown (.md)、TXT 与 HTML 八大格式；内置实时导入进度条与四阶段状态反馈（开始导入、正在读取解码、正在解析、等待确认、正在写入、导入成功/失败）；导出区与导入区均内置独立复选框，可自由选择是否一并导出/导入「导入方剂/自拟方」与「图片存方」数据（取消勾选时自动保护本机现有方剂，纯方剂文件若未勾选会弹出明确提示）；导入文本/CSV 自动识别 UTF-8 / GB18030 编码并直接预解析显示摘要，显示手机 APK 实际保存目录并支持系统分享与直达云端同步中心。
-        ├── CloudSyncModal.tsx    # 【本地存储与云端加密同步中心】管理 WebDAV / S3 / MinIO / R2 配置（自带坚果云填写提醒及移动端自适应双行协议切换条，并实时显示当前安卓原生 OkHttp/WebDAV 通道状态）、端到端加密密码、立即双向同步/上传/拉取（内置实时进度与状态横幅，并设「云端备份/上传方剂」与「云端同步/拉取导入方剂」双独立复选框）、本机时光机快照创建与回滚（带进度条与方剂独立勾选框，删除快照/清空日志带安全确认弹窗）及完整同步日志审计。
+        ├── BackupRestoreModal.tsx  # 【数据备份与多格式导入导出弹窗】支持一键导出与导入 **ZIP 混合包（真实 `app.db` + `assets/*` 去重图片/视频）** 及 JSON、DOC、DOCX、XLSX、CSV、Markdown (.md)、TXT 与 HTML 八大格式；内置实时导入进度条与四阶段状态反馈、ZIP 媒体 SHA-256 校验统计；导出区与导入区均内置独立复选框自由控制自拟方剂与图片是否同行。
+        ├── CloudSyncModal.tsx    # 【本地存储与云端加密同步中心】展示当前本地底层引擎（`SQLite-Wasm + OPFS` / `SQLite + 安卓私有目录` / `IndexedDB`）、`assets/` 独立图片文件数及去重节省统计、旧版 IndexedDB 安全手动释放按钮，以及 WebDAV / S3 / MinIO / R2 配置、AES-256-GCM 端到端加密、双向增量同步、15 份本机时光机快照与完整同步日志审计。
         └── DeploymentGuideModal.tsx# 【三端软件使用说明书与多端部署指南弹窗】顶部嵌显品牌 Logo，分标签图文详解“软件操作说明书”、“Web 网页端”、“Windows 电脑端（x32/x64）”及“Android 安卓端”的安装、离线运行、原生导出、云同步与防丢备份步骤，并内置 HTML/PDF/MD 官方说明书直达下载。
 ```
 
@@ -77,10 +152,12 @@
 > - 想改方剂参考库检索/筛选界面 → `src/components/FormulaLibraryModal.tsx`
 > - 想改删除确认弹窗样式 → `src/components/ConfirmModal.tsx`
 > - 想改预置的演示患者或补充临床名方 → `src/mockData.ts`
-> - 想改导出 Excel / Word / JSON / HTML 的格式 → `src/utils/exportImport.ts`
-> - 想改本地数据库升级、快照与云同步逻辑 → `src/utils/storageEngine.ts` 与 `src/utils/cloudSync.ts`
+> - 想改导出 ZIP / 加密 `.enc.zip` / Excel / Word / JSON / HTML 的格式或桌面原生导出 → `src/utils/exportImport.ts`（及 `src-tauri/src/lib.rs` 的 `export_save_to_user_dir`）
+> - 想改统一 `storageApi`、图片压缩与缩略图管线、Tauri PC/安卓原生 SQLite 命令、Web SQLite/OPFS、微信小程序沙盒或哈希优先云同步 → `src/utils/storageApi.ts`、`src/utils/mediaProcessor.ts`、`src/utils/adapter-wx-miniprogram.ts`、`src-tauri/src/lib.rs`、`src/utils/adapter-sqlite-tauri.ts`、`src/utils/storageAdapter.ts`、`src/utils/sqliteWorker.ts` 与 `src/utils/cloudSync.ts`
 > - 想改打印排版或隐藏屏幕滑块 → `src/index.css` 与 `src/components/PatientHistoryModal.tsx`
-> - 想改部署子路径或自动化打包 → `vite.config.ts` 与 `.github/workflows/deploy.yml`
+> - 想改 Vue3 + Vite + Tauri 桌面端界面 → `frontend-vue3-tauri/src/App.vue` 与 `frontend-vue3-tauri/src/storageApi.ts`
+> - 想改微信小程序 + H5 双端（Taro Vue3） → `taro-vue3-miniapp/config/index.ts` 与 `taro-vue3-miniapp/src/pages/`
+> - 想改部署子路径或 Windows x32/x64 安装包自动打包 → `vite.config.ts` 与 `.github/workflows/deploy.yml`
 
 ---
 
@@ -90,8 +167,9 @@
 
 1. **电脑端与移动端彻底隐藏视觉滑块 (No Visible Scrollbars)**：
    - 在桌面端及手机端均常会遇到右侧原生粗滚动条或底部横向晃动滑块破坏界面整洁。本项目在 `index.css` 中配置了全局 `overflow-x: hidden !important; max-width: 100vw !important;`，并对全站元素统一设置 `scrollbar-width: none !important;`、`-ms-overflow-style: none !important;` 及 `::-webkit-scrollbar { display: none !important; width: 0px !important; height: 0px !important; }`，在保留鼠标滚轮与手指触控顺畅滚动的同时，**彻底隐藏右侧及底部视觉滑块**。
-2. **不同尺寸手机顶栏与弹窗自适应**：
-   - **顶部导航栏 (`Navbar`)**：在 `< 380px` 超窄屏手机上自动精简徽章前缀仅保留版本号（如 `v1.0.1`），确保“沐源医话”标题、版本号与右上角“说明书”按钮一行完整展示，绝不截断成省略号。
+2. **不同尺寸手机顶栏、全设备窗口自适应模态弹窗**：
+   - **顶部导航栏 (`Navbar`)**：版本号已升级至 `v2.0.0`，副标题同步更新为 `SQLite + 哈希去重存储 · AI智能辨证`；在 `< 380px` 超窄屏手机上自动精简徽章前缀仅保留版本号，确保标题、版本号与右上角按钮一行完整展示，绝不截断成省略号。
+   - **全部 9 大主模态窗口贴合实际设备窗口大小 (`100dvh`)**：`CloudSyncModal`、`BackupRestoreModal`、`FormulaLibraryModal`、`FormulaImportModal`、`PatientHistoryModal`、`AIAssistantModal`、`AiSettingsModal`、`DeploymentGuideModal`、`NewPatientModal` 均已升级为 `w-full h-[100dvh] max-w-none max-h-[100dvh] rounded-none`（根应用壳同步使用 `min-h-[100dvh]`），无论在 Web 浏览器、安卓 APK、平板还是电脑桌面端都自动撑满实际可视窗口；图片灯箱放大预览统一使用 `dvh` 防止被移动端地址栏遮挡，仅保留极小体积的删除确认弹窗（`ConfirmModal`）居中呈现。
    - **患者医案导出与时间轴弹窗 (`PatientHistoryModal`)**：手机端点击“导出此患者”时自动切换为屏幕正中自适应弹出卡片（带遮罩与快速关闭按钮），避免下拉菜单超出屏幕左侧；医案详情卡片在手机单列、平板/电脑双列自适应排版。
 3. **移动端底部五等分悬浮导航栏 (`MobileBottomNav`)**：
    - 手机端页面底部固定常驻五等分对齐网格，支持单手拇指轻松触达：
@@ -160,14 +238,19 @@
 - **离线 PWA 桌面化**：首次访问后点击浏览器地址栏右侧的 **“安装沐源医话”**（或 iOS Safari 底部分享 → “添加到主屏幕”），即可在桌面生成带专属应用图标的独立窗口，无网络时依然能正常查阅、开方与导出。
 
 ### 2. Windows 电脑端（Win10 / Win11 / x32 & x64）使用说明
-- **方式一（推荐）：浏览器一键安装为 Windows 桌面应用**
+- **方式一（最推荐）：直接安装 GitHub Releases 原生 Tauri 安装包（`.exe` / `.msi`）**
+  1. 前往仓库右侧 **Releases** 下载最新版本：
+     - **64位现代电脑**：`muyuan-yihua-v1.0.x-windows-x64-setup.exe` 或 `muyuan-yihua-v1.0.x-windows-x64.msi`；
+     - **32位老旧电脑**：`muyuan-yihua-v1.0.x-windows-x32-setup.exe` 或 `muyuan-yihua-v1.0.x-windows-x32.msi`；
+  2. 双击安装即享 **Tauri 2 原生 SQLite v2 (`app.db`) + 本地 `assets/` 去重存储**，导出文件自动直存 `下载/沐源医话/` 或 `文档/沐源医话/`，无需依赖浏览器或联网。
+- **方式二：浏览器一键安装为 Windows 桌面应用 (PWA)**
   1. 用 Edge 或 Chrome 浏览器打开系统网址；
   2. 点击地址栏右侧 **“安装应用”** 图标并勾选“创建桌面快捷方式”；
   3. 之后双击桌面 **“沐源医话”** 图标即可独立窗口运行，支持 `Ctrl + P` 一键打印病历。
-- **方式二：使用 GitHub Releases 便携压缩包（内置专属 `.ico` 图标与一键启动脚本）**
-  1. 前往仓库右侧 **Releases** 下载最新版本中的 `muyuan-yihua-v1.0.x-windows-x64-portable.zip`（64位）或 `muyuan-yihua-v1.0.x-windows-x32-portable.zip`（32位）；
-  2. 解压至本地磁盘或随身 U 盘，包内已自带品牌图标 `muyuan-yihua.ico` 与 **`启动沐源医话.bat`**（支持双击一键拉起本地静态服务，或在解压目录运行 `npx serve .`），可在完全断网的诊室电脑中运行。
-- **安全提醒**：切勿使用清理软件随意清除浏览器站点存储；建议定期点击“数据备份”导出 JSON 或 DOCX/XLSX 归档。
+- **方式三：使用 GitHub Releases 便携压缩包（内置专属 `.ico` 图标与一键启动脚本）**
+  1. 下载 `muyuan-yihua-v1.0.x-windows-x64-portable.zip`（64位）或 `muyuan-yihua-v1.0.x-windows-x32-portable.zip`（32位）；
+  2. 解压至本地磁盘或随身 U 盘，包内已自带品牌图标 `muyuan-yihua.ico` 与 **`启动沐源医话.bat`**（支持双击一键拉起本地静态服务），可在完全断网的诊室电脑中运行。
+- **安全提醒**：切勿使用清理软件随意清除浏览器站点存储；建议定期点击“数据备份”导出 JSON 或加密 `.enc.zip` 归档。
 
 ### 3. Android 安卓端（手机 / 平板）使用说明
 - **安装方式**：在 GitHub Releases 下载最新版的 `muyuan-yihua-v1.0.x-android.apk` 安装到安卓设备（手机桌面自动显示 **“沐源医话”翡翠金葫芦原生图标**），或用手机浏览器点击“添加到主屏幕”。
@@ -261,11 +344,13 @@
 2. **先打包并推送至 `gh-pages` 分支**：
    - 自动在 Ubuntu 虚拟环境中执行 `npm install --legacy-peer-deps` 与 `npm run build` 生成相对路径产物 `dist/`。
    - 自动写入 `.nojekyll` 并通过原生 Git 提交将 `dist/` 内容直接推送至仓库的 **`gh-pages` 分支**。
-3. **自动打包 Windows / Android 并生成升级日志直发 GitHub Releases**：
-   - 自动在 Windows 虚拟环境中打包生成带版本号的 `muyuan-yihua-v1.0.x-windows-x64-portable.zip` 与 `muyuan-yihua-v1.0.x-windows-x32-portable.zip`。
+3. **自动打包 Windows x32/x64 原生安装包（Tauri NSIS `.exe` + `.msi`）与便携压缩包**：
+   - **`build-windows-tauri-installers` 矩阵任务**：在 `windows-latest` 上并行编译 **`x86_64-pc-windows-msvc`（x64 64位）** 与 **`i686-pc-windows-msvc`（x32 32位）** 两套真实 Tauri 2 原生安装包，输出 `muyuan-yihua-v1.0.x-windows-x64-setup.exe`、`.msi`、`x32-setup.exe` 与 `x32.msi`（手动点击 Actions → Run workflow 时可选择 `tauri_frontend` 为 `react` 完整版或 `vue3` 工程）。
+   - **`build-desktop-releases` 便携包任务**：同步生成带版本号与启动脚本的 `windows-x64-portable.zip` 与 `windows-x32-portable.zip` 作为免安装兜底。
+4. **自动打包 Android APK 并生成升级日志直发 GitHub Releases**：
    - 自动拉取 Android SDK 并通过 `~/.gradle/init.d/maven-mirrors.gradle` 将 `repo.maven.apache.org` 原地改写为 **Google 官方 Maven Central GCS 镜像**（保留原仓库作为备用兜底，并带 `--max-workers=2` 与最多 3 次自动退避重试，彻底规避 GitHub 共享 IP 触发 HTTP 429 限流）。
    - 利用 Capacitor + Gradle 构建版本化的 Android 原生 APK（`muyuan-yihua-v1.0.x-android.apk`）：当仓库配置了 4 个固定签名 Secrets 时，自动使用 `release.jks` 签名打包 `assembleRelease`（确保后续版本可无损覆盖安装不丢数据），并在 `always()` 步骤中立即销毁临时密钥文件。
-   - 打包完成后无需手动打 Tag，流水线会自动汇总两次发布间的提交记录生成中文**升级更新日志（Release Notes）**，自动创建版本 Tag 并将 Windows 压缩包与 Android APK 直接上传发布到仓库右侧的 **Releases** 栏目供用户直接下载！
+   - 打包完成后无需手动打 Tag，流水线会自动汇总两次发布间的提交记录生成中文**升级更新日志（Release Notes）**，自动创建版本 Tag 并将 **Windows x32/x64 原生安装包（`.exe`/`.msi`）、便携压缩包与 Android APK** 直接上传发布到仓库右侧的 **Releases** 栏目供用户直接下载！
 
 ---
 
@@ -395,6 +480,46 @@
    ```
 3. Android Studio 将自动加载项目，在顶部菜单点击 **Build** -> **Build Bundle(s) / APK(s)** -> **Build APK(s)**。
 4. 编译完成后点击右下角 `locate` 找到 `app-debug.apk`（如需与 GitHub Actions 发布的 APK 相互覆盖安装且不丢失数据，请在 Android Studio **Build → Generate Signed Bundle / APK** 中选择同一个 `release.jks` 固定签名文件打包正式版），通过微信或数据线发送到手机上即可安装使用。
+
+### 教程 8：Vue3 + Vite + Tauri 2 桌面端（Windows x32/x64 安装包）本地构建
+1. 确保已安装 Node.js 22/24、[Rust (`rustup`)](https://rustup.rs/) 与 Visual Studio Build Tools（勾选“使用 C++ 的桌面开发”及对应 `x86/x64` 工具集）。
+2. 如需单独运行 Vue 3 前端界面：
+   ```bash
+   cd frontend-vue3-tauri
+   npm install
+   npm run dev   # 打开 http://localhost:1420
+   ```
+3. 如需在本地打 Windows 安装包（x64 或 x32）：
+   ```bash
+   # 先添加所需 Rust 编译目标
+   rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
+
+   # 构建 64 位 NSIS .exe + .msi 安装包
+   npx @tauri-apps/cli build --target x86_64-pc-windows-msvc --bundles nsis,msi
+
+   # 构建 32 位 NSIS .exe + .msi 安装包
+   npx @tauri-apps/cli build --target i686-pc-windows-msvc --bundles nsis,msi
+   ```
+   > 提示：若希望 Tauri 壳内打包 `frontend-vue3-tauri/`，可在 `src-tauri/tauri.conf.json` 将 `frontendDist` 改为 `../frontend-vue3-tauri/dist`，或在 GitHub Actions 手动运行工作流时将 `tauri_frontend` 选为 `vue3`。
+
+### 教程 9：微信小程序 & H5（`taro-vue3-miniapp` 一份代码双端输出）
+1. 进入独立子工程目录安装依赖：
+   ```bash
+   cd taro-vue3-miniapp
+   npm install
+   ```
+2. **输出微信小程序**：
+   ```bash
+   npm run dev:weapp    # 开发实时监听（输出至 dist/）
+   npm run build:weapp  # 生产打包（输出至 dist/）
+   ```
+   打开 **微信开发者工具** → 导入项目 → 目录选择 `taro-vue3-miniapp/`（将 `project.config.json` 中的 `touristappid` 换成自己的正式 AppID），即可真机预览与上传审核。
+3. **输出移动端 H5**：
+   ```bash
+   npm run dev:h5       # 开发预览
+   npm run build:h5     # 生产打包（输出至 dist-h5/，已配 publicPath: './' 与 hash 路由）
+   ```
+   直接将 `dist-h5/` 上传到 GitHub Pages、Cloudflare Pages、Vercel、Netlify、Nginx 或宝塔虚拟主机即可运行！
 
 ---
 
@@ -614,6 +739,37 @@
 ### 坑 44：Linux/容器环境运行 `generate_pdf.cjs` 因缺少特定字体路径报错 `ENOENT`
 - **现象**：直接写死 `/usr/share/fonts/truetype/arphic-gbsn00lp/gbsn00lp.ttf` 时，在仅预装 `unifont.otf` 或 `NotoSansCJK` 的 Linux 容器中执行 `node scripts/generate_pdf.cjs` 会因找不到字体文件直接崩溃。
 - **避坑解法**：在 `scripts/generate_pdf.cjs` 中配置 `FONT_CANDIDATES` 字体候选列表，依次探测 `arphic`、`NotoSansCJK`、`wqy-zenhei` 以及广泛存在的 `/usr/share/fonts/opentype/unifont/unifont.otf`，并自动将生成的 PDF 同步复制至 `public/`，确保任意环境都能稳定产出不乱码的中文 PDF 操作手册。
+
+### 坑 45：浏览器 IndexedDB 存大量 Base64 大图卡顿、COOP/COEP 限制、微信 WebView OPFS 失效与无损升级迁移
+- **现象**：1) 把大量高清舌苔/检查单 Base64 字符串直接写入 IndexedDB 或数据库行内，查询整张列表时内存暴涨且同一张图片被反复存储；2) GitHub Pages 与通用静态托管默认无法配置 `COOP/COEP` 响应头，直接调用依赖 `SharedArrayBuffer` 的 OPFS VFS 会报 `SharedArrayBuffer is not defined`；3) 微信内置浏览器（`MicroMessenger`）对 OPFS 的 `createWritable()` 支持不完整导致写库报错；4) 升级迁移存储引擎时若自动删掉旧 IndexedDB，万一用户设备中途断电或页面刷新容易丢数据。
+- **避坑解法**（统一 `storageApi` + Tauri 原生 Command / Web `sqlite-wasm + OPFS` + 媒体与数据库彻底分离）：
+  1. **封装统一 `storageApi` 接口与多端路由**：由 `src/utils/storageApi.ts` + `src/utils/storageAdapter.ts` 自动按平台选择：
+     - **PC 桌面端（Tauri Desktop）**：通过 Tauri `#[tauri::command]` 直接调用 Rust 原生 `rusqlite`（`app.db`）与本地文件夹 `assets/`，图片/视频均按 `SHA-256` 命名去重；并提供 `export_save_to_user_dir` 命令将导出文件直存 `下载/沐源医话/` 或 `文档/沐源医话/`；
+     - **Web（浏览器 / H5）**：`@sqlite.org/sqlite-wasm`（独立 Web Worker）+ OPFS，且在 `opfsUtil.ts` 识别微信 `MicroMessenger` UA 时自动平滑降级 `IndexedDB`；
+     - **Android（Tauri Mobile / Capacitor）**：将 `app.db` 与 `assets/` 直接写入安卓 App 私有沙盒目录（`$APPDATA/muyuan_ehr/` / `Directory.Data`），免外置存储权限且卸载外不泄漏；
+     - **微信小程序（WeChat MiniProgram）**：`src/utils/adapter-wx-miniprogram.ts`（`wx-miniprogram`）通过 `wx.env.USER_DATA_PATH/assets` + `FileSystemManager` 落盘媒体，结合 `wx.getStorageSync/setStorageSync` 维护结构化索引。
+  2. **零 COOP/COEP 依赖与 SQLite v2 自动无损迁移**：Web 端 `sqliteWorker.ts` 优先启用 `installOpfsSAHPoolVfs()`，并在 `sqliteWorker.ts` 与 `src-tauri/src/lib.rs` 同步升级至 `SCHEMA_VERSION = 2`（新增 `assets` 索引表以及 `visit_images`/`formula_images` 的 `thumb_hash`、`file_size`、`remote_url` 字段），通过 `PRAGMA user_version` + `PRAGMA table_info` 自动执行幂等平滑迁移。
+  3. **统一媒体处理管线与魔数 MIME 探测**：`src/utils/mediaProcessor.ts` 统一将上传图片等比压缩至 `≤1920px` WebP/JPEG（q=0.85）并生成 `≤320px` 缩略图（q=0.72），对压缩后二进制计算 `SHA-256` 提前去重落盘 `assets/<sha256>.<ext>`；所有端统一通过 `sniffMimeFromBytes` 按文件头魔数校验真实 MIME 类型，SQLite 行内**绝不存储 Base64 字符串**。
+  4. **非破坏性迁移、加密 `.enc.zip` 校验包与哈希优先云同步**：首次切换至 SQLite 时绝不自动删旧 IndexedDB；支持打包导出 **`app.db + assets/* + manifest.json`** 的 `.zip` 恢复包（可选 **AES-256-GCM 加密 `.enc.zip`**，PBKDF2 100k），导入时支持 **`合并更新 / 保留本机跳过重复 / 覆盖恢复`** 三种冲突策略、自动执行 v2 表结构迁移与缺失媒体审计（`missingAssetCount`）；云同步（`cloudSync.ts`）优先比对去时间戳的内容哈希指纹，并增量去重上传 `assets/<hash>.<ext>` 与 `muyuan-assets-manifest.json`（保留内联 JSON 包作降级兜底）。
+
+### 坑 46：GitHub Actions 构建 Windows x32 / x64 Tauri 安装包（`.exe` / `.msi`）交叉编译与版本同步
+- **现象**：1) 只打包便携 `.zip` 时缺少真正的桌面安装器、开始菜单快捷方式与离线 WebView2 桌面壳；2) 32 位目标 `i686-pc-windows-msvc` 与 64 位目标 `x86_64-pc-windows-msvc` 在 `windows-latest` 上并行编译若未设置 `fail-fast: false`，单架构波动会拖垮整条发布流水线；3) `tauri.conf.json` 版本号若写死 `1.0.0`，生成出的安装包文件名和“控制面板 → 卸载程序”里不会跟着递增。
+- **避坑解法**：
+  1. 在 `.github/workflows/deploy.yml` 新增 `build-windows-tauri-installers` 矩阵任务，分别编译 `x86_64-pc-windows-msvc`（x64）与 `i686-pc-windows-msvc`（x32）的 `--bundles nsis,msi`，并配置 `fail-fast: false` + `swatinem/rust-cache@v2` 缓存加速；
+  2. 编译前通过 Node 脚本动态将自动递增后的 `VERSION_NUM` 写入 `src-tauri/tauri.conf.json`，并将产出的安装包统一重命名为 `muyuan-yihua-vX.Y.Z-windows-{x64|x32}-setup.exe` 与 `.msi` 上传至 GitHub Releases；
+  3. 下载产物时对双架构分别加 `continue-on-error: true`，确保便携 `.zip` 与 Android `.apk` 始终稳定发布。
+
+### 坑 47：Vue3 + Tauri 双前端共存导致根目录 `tsc` 报错，以及 Taro Vue3 小程序/H5 输出目录与路由冲突
+- **现象**：1) 在同一仓库同时维护 React 主预览端、`frontend-vue3-tauri/` 与 `taro-vue3-miniapp/` 时，根目录执行 `tsc --noEmit` 会误扫描 `.vue` 文件与 Taro 依赖而报错；2) Taro 默认同时编译小程序与 H5 时若共用同一个 `dist/` 输出目录，后打包的一端会覆盖另一端；3) H5 默认 `browser` 路由部署在 GitHub Pages 二级子目录刷新即 404。
+- **避坑解法**：
+  1. 在根目录 `tsconfig.json` 的 `exclude` 中明确加入 `"frontend-vue3-tauri"` 与 `"taro-vue3-miniapp"`，让三套工程依赖完全隔离、互不污染（而 Vue3 + Tauri 端直接共享同一套 `src-tauri/` Rust SQLite v2 命令）；
+  2. 在 `taro-vue3-miniapp/config/index.ts` 中按 `process.env.TARO_ENV === 'h5'` 动态分流输出目录（小程序 `dist/`，H5 `dist-h5/`），并在 H5 节点显式启用 `publicPath: './'` 相对路径与 `router: { mode: 'hash' }`。
+
+### 坑 48：移动端 / 安卓 WebView 模态窗口 `100vh` 被地址栏裁切、小屏留白浪费与多页打印截断
+- **现象**：1) 早期所有弹窗采用固定居中卡片（`max-w-2xl/4xl`、`max-h-[92vh]`），在手机和桌面端四周浪费大量空间，且在安卓/iOS 浏览器中 `100vh` 高度高于实际可视区，导致底部保存按钮被地址栏或手势条遮挡；2) 历史医案弹窗改为 `h-[100dvh]` 全屏后，若 `@media print` 没同步重置高度，A4 多页打印会被强行截成一页。
+- **避坑解法**：
+  1. 将全部 9 大主模态窗口与根容器统一切换为动态视口单位 `h-[100dvh]` / `min-h-[100dvh]` + `w-full max-w-none rounded-none`，图片灯箱同步切换为 `dvh`，完美贴合 Web、安卓、平板与电脑实际窗口大小；
+  2. 在 `src/index.css` 的 `@media print` → `.print-modal-card` 中显式补充 `height: auto !important;`，确保多页病历 A4 打印自动完整展开不截断。
 
 ---
 

@@ -1,0 +1,68 @@
+page {
+  background-color: #f5f7f6;
+  color: #1e293b;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  box-sizing: border-box;
+}
+
+.page-wrap {
+  padding: 24rpx 24rpx 140rpx;
+}
+
+.card {
+  background: #ffffff;
+  border-radius: 20rpx;
+  padding: 24rpx;
+  margin-bottom: 20rpx;
+  box-shadow: 0 2rpx 12rpx rgba(15, 23, 42, 0.04);
+  border: 1rpx solid #e2e8f0;
+}
+
+.card-title {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #064e3b;
+  margin-bottom: 12rpx;
+}
+
+.muted {
+  font-size: 24rpx;
+  color: #64748b;
+}
+
+.btn-primary {
+  background: #065f46;
+  color: #ffffff;
+  border-radius: 16rpx;
+  font-size: 30rpx;
+  font-weight: 600;
+  padding: 20rpx 28rpx;
+  text-align: center;
+}
+
+.btn-outline {
+  background: #ffffff;
+  color: #065f46;
+  border: 2rpx solid #065f46;
+  border-radius: 16rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  padding: 16rpx 24rpx;
+  text-align: center;
+}
+
+.input-box,
+.textarea-box {
+  width: 100%;
+  box-sizing: border-box;
+  background: #f8fafc;
+  border: 1rpx solid #cbd5e1;
+  border-radius: 14rpx;
+  padding: 18rpx 20rpx;
+  font-size: 28rpx;
+  color: #0f172a;
+}
+
+.textarea-box {
+  min-height: 150rpx;
+}

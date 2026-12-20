@@ -146,8 +146,8 @@ export const FormulaLibraryModal: React.FC<FormulaLibraryModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl sm:rounded-3xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-100">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-stretch justify-stretch p-0 overflow-hidden">
+      <div className="bg-white rounded-none w-full h-[100dvh] max-w-none max-h-[100dvh] flex flex-col shadow-none overflow-hidden border-0">
         {/* Header */}
         <div className="bg-emerald-900 text-white px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between flex-shrink-0 gap-2">
           <div className="flex items-center space-x-2 min-w-0">
@@ -179,7 +179,7 @@ export const FormulaLibraryModal: React.FC<FormulaLibraryModalProps> = ({
         </div>
 
         {/* Search & Filters */}
-        <div className="p-3 sm:p-5 border-b border-slate-200 bg-slate-50 flex-shrink-0 space-y-2.5 sm:space-y-3 max-h-[42vh] sm:max-h-none overflow-y-auto">
+        <div className="p-3 sm:p-5 border-b border-slate-200 bg-slate-50 flex-shrink-0 space-y-2.5 sm:space-y-3 max-h-[42dvh] sm:max-h-none overflow-y-auto">
           <div className="relative">
             <Search className="w-4 h-4 sm:w-5 sm:h-5 text-slate-400 absolute left-3 top-2.5 sm:top-3" />
             <input
@@ -469,7 +469,7 @@ export const FormulaLibraryModal: React.FC<FormulaLibraryModalProps> = ({
           <img
             src={previewImg}
             alt="放大查看方剂图片"
-            className="max-w-full max-h-[85vh] rounded-2xl object-contain shadow-2xl"
+            className="max-w-full max-h-[90dvh] rounded-2xl object-contain shadow-2xl"
           />
         </div>
       )}
