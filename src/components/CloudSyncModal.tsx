@@ -44,6 +44,11 @@ import {
 import { executeCloudSync, testCloudConnection } from '../utils/cloudSync';
 import { countFormulaImages } from '../utils/formulaImport';
 import { ConfirmModal } from './ConfirmModal';
+import {
+  IDLE_IMPORT_STATUS,
+  ImportProgressBanner,
+  ImportStatusState,
+} from './ImportProgressBanner';
 
 interface CloudSyncModalProps {
   patients: Patient[];
@@ -111,6 +116,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   const [pendingClearLogs, setPendingClearLogs] = useState(false);
   const [includeFormulasInSnapshotBackup, setIncludeFormulasInSnapshotBackup] = useState(true);
   const [includeFormulasInSnapshotRestore, setIncludeFormulasInSnapshotRestore] = useState(true);
+  const [syncProgressStatus, setSyncProgressStatus] = useState<ImportStatusState>(IDLE_IMPORT_STATUS);
 
   const customFormulaImagesCount = countFormulaImages(customFormulas);
   const syncExportFormulasEnabled = draftConfig.syncExportCustomFormulas !== false;
@@ -168,6 +174,12 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   const executeRunSync = async (mode: 'bidirectional' | 'push' | 'pull') => {
     setIsSyncing(true);
     setFeedback(null);
+    setSyncProgressStatus({
+      phase: 'starting',
+      progress: 8,
+      title: mode === 'pull' ? '开始从云端导入恢复...' : mode === 'push' ? '开始上传云端备份...' : '开始云端双向同步...',
+      detail: '正在保存当前配置并准备网络通道',
+    });
     await persistDraft(draftConfig);
 
     const res = await executeCloudSync({
@@ -177,6 +189,14 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
       visits,
       customFormulas,
       tombstones,
+      onProgress: (prog) => {
+        setSyncProgressStatus({
+          phase: prog.phase,
+          progress: prog.progress,
+          title: prog.title,
+          detail: prog.detail,
+        });
+      },
     });
 
     if (res.success) {
@@ -185,17 +205,21 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
       }
       setDraftConfig(res.updatedConfig);
       onUpdateSyncConfig(res.updatedConfig);
-      setFeedback({
-        type: 'success',
+      setSyncProgressStatus({
+        phase: 'success',
+        progress: 100,
         title: res.message,
         detail: res.details,
       });
+      setFeedback(null);
     } else {
-      setFeedback({
-        type: 'error',
-        title: '云端同步未完成',
+      setSyncProgressStatus({
+        phase: 'error',
+        progress: 0,
+        title: mode === 'pull' ? '云端导入失败' : '云端同步失败',
         detail: res.message,
       });
+      setFeedback(null);
     }
 
     await refreshDiagnostics();
@@ -229,31 +253,61 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   };
 
   const executeRestoreSnapshot = async (snap: LocalSnapshot) => {
+    setFeedback(null);
+    setSyncProgressStatus({
+      phase: 'starting',
+      progress: 20,
+      title: '开始从本机快照恢复导入...',
+      detail: `快照时间：${formatTimestamp(snap.createdAt)}`,
+    });
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 40));
+
     try {
+      setSyncProgressStatus({
+        phase: 'parsing',
+        progress: 58,
+        title: '正在解析快照中的患者、医案与方剂...',
+        detail: `快照体积 ${formatBytes(snap.sizeBytes)}`,
+      });
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 40));
+
       const parsed = JSON.parse(snap.payloadJson);
       if (Array.isArray(parsed.patients) && Array.isArray(parsed.visits)) {
         const shouldRestoreFormulas =
           includeFormulasInSnapshotRestore && Array.isArray(parsed.customFormulas);
+        setSyncProgressStatus({
+          phase: 'importing',
+          progress: 88,
+          title: '正在写入恢复的数据到本地数据库...',
+          detail: `正在恢复 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案`,
+        });
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 40));
+
         onApplySyncedDataset(
           parsed.patients,
           parsed.visits,
           Array.isArray(parsed.tombstones) ? parsed.tombstones : [],
           shouldRestoreFormulas ? parsed.customFormulas : undefined
         );
-        setFeedback({
-          type: 'success',
-          title: '快照回滚成功',
-          detail: shouldRestoreFormulas
-            ? `已恢复至 ${formatTimestamp(snap.createdAt)} 的全部医案、方剂与图片。`
-            : `已恢复至 ${formatTimestamp(snap.createdAt)} 的患者与医案（未勾选导入方剂，保留本机现有方剂）。`,
+        const doneDetail = shouldRestoreFormulas
+          ? `已恢复至 ${formatTimestamp(snap.createdAt)} 的全部医案、方剂与图片。`
+          : `已恢复至 ${formatTimestamp(snap.createdAt)} 的患者与医案（未勾选导入方剂，保留本机现有方剂）。`;
+        setSyncProgressStatus({
+          phase: 'success',
+          progress: 100,
+          title: '快照导入回滚成功',
+          detail: doneDetail,
         });
         await refreshDiagnostics();
+      } else {
+        throw new Error('快照格式不完整，缺少患者或医案列表。');
       }
-    } catch {
-      setFeedback({
-        type: 'error',
-        title: '快照解析失败',
-        detail: '该快照文件已损坏。',
+    } catch (err) {
+      setSyncProgressStatus({
+        phase: 'error',
+        progress: 0,
+        title: '快照导入失败',
+        detail: err instanceof Error ? err.message : '该快照文件已损坏。',
       });
     }
   };
@@ -342,6 +396,8 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
 
         {/* Body */}
         <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5 bg-white">
+          <ImportProgressBanner status={syncProgressStatus} />
+
           {/* Status Feedback Banner */}
           {feedback && (
             <div

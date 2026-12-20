@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FormulaTemplate } from '../types';
 import {
   X,
@@ -19,6 +19,11 @@ import {
   parseFormulaFileContent,
   parseHerbComposition,
 } from '../utils/formulaImport';
+import {
+  IDLE_IMPORT_STATUS,
+  ImportProgressBanner,
+  ImportStatusState,
+} from './ImportProgressBanner';
 
 interface FormulaImportModalProps {
   onClose: () => void;
@@ -65,38 +70,90 @@ export const FormulaImportModal: React.FC<FormulaImportModalProps> = ({
   const [manualImages, setManualImages] = useState<string[]>([]);
 
   const [previewImg, setPreviewImg] = useState<string | null>(null);
+  const [importStatus, setImportStatus] = useState<ImportStatusState>(IDLE_IMPORT_STATUS);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const yieldToUi = () => new Promise<void>((resolve) => window.setTimeout(resolve, 40));
+  const isImporting =
+    importStatus.phase === 'starting' ||
+    importStatus.phase === 'reading' ||
+    importStatus.phase === 'parsing' ||
+    importStatus.phase === 'importing';
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMsg('');
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
     const files = e.target.files;
     if (!files || files.length === 0) return;
     const fileArray = Array.from(files);
     e.target.value = '';
 
+    setImportStatus({
+      phase: 'starting',
+      progress: 10,
+      title: `开始读取 ${fileArray.length} 个方剂文件...`,
+      detail: '正在检测文件类型与中文编码格式',
+    });
+    await yieldToUi();
+
     const collected: FormulaTemplate[] = [];
     const imgFiles: File[] = [];
     const names: string[] = [];
 
-    for (const file of fileArray) {
+    for (let i = 0; i < fileArray.length; i++) {
+      const file = fileArray[i];
       names.push(file.name);
       if (file.type.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif|bmp)$/i.test(file.name)) {
         imgFiles.push(file);
         continue;
       }
       try {
+        setImportStatus({
+          phase: 'reading',
+          progress: 20 + Math.round(((i + 0.5) / fileArray.length) * 45),
+          title: `正在读取解析方剂文件（${i + 1}/${fileArray.length}）：${file.name}`,
+          detail: '正在解析方名、药味组成、主治及附图数据',
+        });
+        await yieldToUi();
+
         const buffer = await file.arrayBuffer();
         const text = decodeTextBuffer(buffer);
         const items = parseFormulaFileContent(text, file.name);
         collected.push(...items);
       } catch (err) {
         console.error(err);
-        setErrorMsg(`读取文件「${file.name}」失败，请确认格式或编码。`);
+        const msg = `读取文件「${file.name}」失败，请确认格式或编码。`;
+        setErrorMsg(msg);
+        setImportStatus({
+          phase: 'error',
+          progress: 0,
+          title: '导入失败：方剂文件读取异常',
+          detail: msg,
+        });
       }
     }
 
     if (imgFiles.length > 0 && collected.length === 0) {
       // Redirect seamlessly to image tab when user selects image files directly
       setIsCompressing(true);
+      setImportStatus({
+        phase: 'reading',
+        progress: 45,
+        title: `正在压缩优化 ${imgFiles.length} 张方剂图片...`,
+        detail: '正在进行清晰度自适应压缩以便本地安全存储',
+      });
+      await yieldToUi();
       const encoded = (await Promise.all(imgFiles.map(compressFormulaImageFile))).filter(Boolean);
       setIsCompressing(false);
       if (encoded.length > 0) {
@@ -105,33 +162,88 @@ export const FormulaImportModal: React.FC<FormulaImportModalProps> = ({
           setImgFormulaName(imgFiles[0].name.replace(/\.[^.]+$/, ''));
         }
         setActiveTab('image');
+        setImportStatus({
+          phase: 'ready',
+          progress: 80,
+          title: `图片已读取就绪（共 ${encoded.length} 张）`,
+          detail: '请确认方剂名称并点击下方“保存到方剂库”完成导入。',
+        });
+      } else {
+        setImportStatus({
+          phase: 'error',
+          progress: 0,
+          title: '导入失败：图片处理异常',
+          detail: '未能成功读取所选图片，请重新选择或更换图片格式。',
+        });
       }
       return;
     }
 
     if (collected.length === 0) {
-      setErrorMsg('未能从所选文件中解析出有效方剂，请检查内容格式。');
+      const msg = '未能从所选文件中解析出有效方剂，请检查内容格式。';
+      setErrorMsg(msg);
+      setImportStatus({
+        phase: 'error',
+        progress: 0,
+        title: '导入失败：未识别到有效方剂',
+        detail: msg,
+      });
       return;
     }
 
     setFileName(names.join('、'));
     setParsedList((prev) => [...prev, ...collected]);
+    setImportStatus({
+      phase: 'ready',
+      progress: 80,
+      title: `方剂文件解析完成（共识别 ${collected.length} 首）`,
+      detail: '请确认下方预览列表，并点击“保存到方剂库”完成导入。',
+    });
   };
 
-  const handleParsePaste = () => {
+  const handleParsePaste = async () => {
     setErrorMsg('');
     const trimmed = pasteText.trim();
     if (!trimmed) {
-      setErrorMsg('请先粘贴 TXT 或 JSON 格式的方剂内容。');
+      const msg = '请先粘贴 TXT 或 JSON 格式的方剂内容。';
+      setErrorMsg(msg);
+      setImportStatus({
+        phase: 'error',
+        progress: 0,
+        title: '无法解析',
+        detail: msg,
+      });
       return;
     }
+
+    setImportStatus({
+      phase: 'parsing',
+      progress: 55,
+      title: '正在解析粘贴的方剂文本...',
+      detail: '正在识别 JSON 或 TXT 段落结构与药味剂量',
+    });
+    await yieldToUi();
+
     const items = parseFormulaFileContent(trimmed, '粘贴方剂');
     if (items.length === 0) {
-      setErrorMsg('未能解析出方剂内容，请检查文本或 JSON 格式。');
+      const msg = '未能解析出方剂内容，请检查文本或 JSON 格式。';
+      setErrorMsg(msg);
+      setImportStatus({
+        phase: 'error',
+        progress: 0,
+        title: '导入失败：方剂文本格式无法识别',
+        detail: msg,
+      });
       return;
     }
     setParsedList((prev) => [...prev, ...items]);
     setPasteText('');
+    setImportStatus({
+      phase: 'ready',
+      progress: 80,
+      title: `文本解析成功（新增 ${items.length} 首待导入方剂）`,
+      detail: '请确认预览后点击右下角“保存到方剂库”。',
+    });
   };
 
   const handleUploadImages = async (
@@ -145,6 +257,14 @@ export const FormulaImportModal: React.FC<FormulaImportModalProps> = ({
     const list = Array.from(files);
     e.target.value = '';
     setIsCompressing(true);
+    setImportStatus({
+      phase: 'reading',
+      progress: 45,
+      title: `正在处理并压缩 ${list.length} 张方剂图片...`,
+      detail: '正在优化分辨率与文件体积，确保快速加载',
+    });
+    await yieldToUi();
+
     const encoded = (await Promise.all(list.map(compressFormulaImageFile))).filter(Boolean);
     setIsCompressing(false);
     if (encoded.length > 0) {
@@ -152,63 +272,115 @@ export const FormulaImportModal: React.FC<FormulaImportModalProps> = ({
       if (autoFillName && !imgFormulaName.trim()) {
         setImgFormulaName(list[0].name.replace(/\.[^.]+$/, ''));
       }
+      setImportStatus({
+        phase: 'ready',
+        progress: 80,
+        title: `图片压缩就绪（成功加载 ${encoded.length} 张）`,
+        detail: '点击下方“保存到方剂库”即可写入本地数据库。',
+      });
+    } else {
+      setImportStatus({
+        phase: 'error',
+        progress: 0,
+        title: '图片加载失败',
+        detail: '未能读取所选图片文件，请重试。',
+      });
     }
   };
 
-  const handleConfirmSave = () => {
+  const handleConfirmSave = async () => {
+    if (isImporting) return;
     setErrorMsg('');
+    let targetFormulas: FormulaTemplate[] = [];
+
     if (activeTab === 'file') {
       if (parsedList.length === 0) {
-        setErrorMsg('请先选择 TXT / JSON 文件或点击“解析文本”。');
+        const msg = '请先选择 TXT / JSON 文件或点击“解析文本”。';
+        setErrorMsg(msg);
+        setImportStatus({ phase: 'error', progress: 0, title: '无法开始导入', detail: msg });
         return;
       }
-      onSaveFormulas(parsedList, insertIntoRx);
-      onClose();
-      return;
-    }
-
-    if (activeTab === 'image') {
+      targetFormulas = parsedList;
+    } else if (activeTab === 'image') {
       if (imgList.length === 0) {
-        setErrorMsg('请至少上传或拍摄一张方剂/处方图片。');
+        const msg = '请至少上传或拍摄一张方剂/处方图片。';
+        setErrorMsg(msg);
+        setImportStatus({ phase: 'error', progress: 0, title: '无法开始导入', detail: msg });
         return;
       }
-      const formula = normalizeFormulaTemplate({
-        name: imgFormulaName.trim() || `图片自拟方_${new Date().toLocaleDateString()}`,
-        category: imgCategory.trim() || '自拟方',
-        source: imgSource.trim() || '图片导入',
-        composition: parseHerbComposition(imgComposition),
-        indication: imgIndication.trim(),
-        usage: imgUsage.trim(),
-        images: imgList,
-        isCustom: true,
-      });
-      onSaveFormulas([formula], insertIntoRx);
-      onClose();
-      return;
+      targetFormulas = [
+        normalizeFormulaTemplate({
+          name: imgFormulaName.trim() || `图片自拟方_${new Date().toLocaleDateString()}`,
+          category: imgCategory.trim() || '自拟方',
+          source: imgSource.trim() || '图片导入',
+          composition: parseHerbComposition(imgComposition),
+          indication: imgIndication.trim(),
+          usage: imgUsage.trim(),
+          images: imgList,
+          isCustom: true,
+        }),
+      ];
+    } else {
+      // manual tab
+      if (!manualName.trim()) {
+        const msg = '请输入自拟方名称。';
+        setErrorMsg(msg);
+        setImportStatus({ phase: 'error', progress: 0, title: '无法开始导入', detail: msg });
+        return;
+      }
+      if (!manualComposition.trim() && !manualIndication.trim() && manualImages.length === 0) {
+        const msg = '请至少填写药味组成、主治说明或上传一张方剂图片。';
+        setErrorMsg(msg);
+        setImportStatus({ phase: 'error', progress: 0, title: '无法开始导入', detail: msg });
+        return;
+      }
+      targetFormulas = [
+        normalizeFormulaTemplate({
+          name: manualName.trim(),
+          category: manualCategory.trim() || '自拟方',
+          source: manualSource.trim() || '自拟经验方',
+          composition: parseHerbComposition(manualComposition),
+          indication: manualIndication.trim(),
+          usage: manualUsage.trim(),
+          contraindication: manualContra.trim(),
+          images: manualImages,
+          isCustom: true,
+        }),
+      ];
     }
 
-    // manual tab
-    if (!manualName.trim()) {
-      setErrorMsg('请输入自拟方名称。');
-      return;
+    try {
+      setImportStatus({
+        phase: 'importing',
+        progress: 90,
+        title: `正在导入 ${targetFormulas.length} 首方剂到本地参考库...`,
+        detail: insertIntoRx
+          ? '正在持久化到 IndexedDB 并同步填入当前处方栏'
+          : '正在持久化到 IndexedDB 本地数据库',
+      });
+      await yieldToUi();
+
+      onSaveFormulas(targetFormulas, insertIntoRx);
+
+      const imgTotal = targetFormulas.reduce((acc, f) => acc + (f.images?.length || 0), 0);
+      setImportStatus({
+        phase: 'success',
+        progress: 100,
+        title: '方剂导入成功',
+        detail: `已成功导入 ${targetFormulas.length} 首方剂${imgTotal > 0 ? `及 ${imgTotal} 张方剂图片` : ''}！`,
+      });
+      closeTimerRef.current = window.setTimeout(() => onClose(), 1100);
+    } catch (err) {
+      console.error(err);
+      const errDetail = err instanceof Error ? err.message : '保存方剂数据时出现异常。';
+      setErrorMsg(errDetail);
+      setImportStatus({
+        phase: 'error',
+        progress: 0,
+        title: '方剂导入失败',
+        detail: errDetail,
+      });
     }
-    if (!manualComposition.trim() && !manualIndication.trim() && manualImages.length === 0) {
-      setErrorMsg('请至少填写药味组成、主治说明或上传一张方剂图片。');
-      return;
-    }
-    const formula = normalizeFormulaTemplate({
-      name: manualName.trim(),
-      category: manualCategory.trim() || '自拟方',
-      source: manualSource.trim() || '自拟经验方',
-      composition: parseHerbComposition(manualComposition),
-      indication: manualIndication.trim(),
-      usage: manualUsage.trim(),
-      contraindication: manualContra.trim(),
-      images: manualImages,
-      isCustom: true,
-    });
-    onSaveFormulas([formula], insertIntoRx);
-    onClose();
   };
 
   return (
@@ -274,7 +446,9 @@ export const FormulaImportModal: React.FC<FormulaImportModalProps> = ({
 
         {/* Body */}
         <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4">
-          {errorMsg && (
+          <ImportProgressBanner status={importStatus} />
+
+          {errorMsg && importStatus.phase !== 'error' && (
             <div className="bg-red-50 border border-red-200 text-red-700 px-3.5 py-2.5 rounded-xl text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMsg}</span>
@@ -312,8 +486,9 @@ export const FormulaImportModal: React.FC<FormulaImportModalProps> = ({
                 />
                 <button
                   type="button"
-                  onClick={handleParsePaste}
-                  className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition"
+                  disabled={isImporting}
+                  onClick={() => void handleParsePaste()}
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white text-xs font-bold transition"
                 >
                   解析上方文本加入待导入列表
                 </button>
@@ -652,11 +827,12 @@ export const FormulaImportModal: React.FC<FormulaImportModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={handleConfirmSave}
-              className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 transition"
+              disabled={isImporting}
+              onClick={() => void handleConfirmSave()}
+              className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 disabled:opacity-60 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 transition"
             >
               <Check className="w-4 h-4" />
-              <span>保存到方剂库</span>
+              <span>{isImporting ? '正在导入保存...' : '保存到方剂库'}</span>
             </button>
           </div>
         </div>

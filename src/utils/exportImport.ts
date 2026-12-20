@@ -729,7 +729,7 @@ export const exportToTxt = (
   patients.forEach((p) => {
     txt += `==================================================\n`;
     txt += `[患者档案] 姓名: ${p.name} | 性别: ${p.gender} | 年龄: ${p.age}岁 | 电话: ${p.phone || '无'}\n`;
-    txt += `标签: ${p.tags.join(', ') || '无'} | 过敏史: ${p.allergies || '无'} | 住址: ${p.address || '无'} | 建档日期: ${p.firstVisitDate}\n`;
+    txt += `标签: ${(p.tags || []).join(', ') || '无'} | 过敏史: ${p.allergies || '无'} | 住址: ${p.address || '无'} | 建档日期: ${p.firstVisitDate}\n`;
     const pVisits = normalizedVisits.filter((v) => v.patientId === p.id);
     txt += `就诊记录 (${pVisits.length}次):\n`;
     pVisits.forEach((v) => {
@@ -809,7 +809,7 @@ export const exportToMd = (
   patients.forEach((p) => {
     md += `## 患者档案：${p.name} (${p.gender}, ${p.age}岁)\n\n`;
     md += `- **电话**: ${p.phone || '无'}\n`;
-    md += `- **临床标签**: ${p.tags.join(', ') || '无'}\n`;
+    md += `- **临床标签**: ${(p.tags || []).join(', ') || '无'}\n`;
     md += `- **过敏史**: ${p.allergies || '无'}\n`;
     md += `- **住址**: ${p.address || '无'}\n`;
     md += `- **建档日期**: ${p.firstVisitDate}\n\n`;
@@ -1463,7 +1463,7 @@ export const exportToDocx = async (
         shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'ECFDF5' },
         children: [
           new TextRun({
-            text: `患者档案：${p.name}｜性别：${p.gender}｜年龄：${p.age}｜电话：${p.phone || '无'}｜过敏史：${p.allergies || '无'}｜标签：${p.tags.join(',') || '无'}｜建档日期：${p.firstVisitDate}｜住址：${p.address || '无'}｜患者ID：${p.id}`,
+            text: `患者档案：${p.name}｜性别：${p.gender}｜年龄：${p.age}｜电话：${p.phone || '无'}｜过敏史：${p.allergies || '无'}｜标签：${(p.tags || []).join(',') || '无'}｜建档日期：${p.firstVisitDate}｜住址：${p.address || '无'}｜患者ID：${p.id}`,
             bold: true,
             size: 23,
             color: '047857',
@@ -1704,10 +1704,10 @@ export const exportToCsv = (
       p?.id || v.patientId,
       p?.name || v.patientName,
       p?.gender || '男',
-      p?.age || 40,
+      p?.age ?? 40,
       p?.phone || '',
       p?.pinyin || '',
-      p?.tags.join('|') || '',
+      (p?.tags || []).join('|'),
       p?.allergies || '',
       p?.address || '',
       p?.firstVisitDate || '',
@@ -1735,7 +1735,7 @@ export const exportToCsv = (
       p.age,
       p.phone || '',
       p.pinyin || '',
-      p.tags.join('|') || '',
+      (p.tags || []).join('|'),
       p.allergies || '',
       p.address || '',
       p.firstVisitDate || '',
@@ -1804,7 +1804,7 @@ export const exportToXlsx = (
       '患者ID': v.patientId,
       '患者姓名': p?.name || v.patientName,
       '性别': p?.gender || '',
-      '年龄': p?.age || '',
+      '年龄': p?.age ?? '',
       '电话': p?.phone || '',
       '就诊日期': v.date,
       '就诊类型': v.visitType,
@@ -1832,7 +1832,7 @@ export const exportToXlsx = (
     '电话': p.phone,
     '拼音': p.pinyin,
     '建档日期': p.firstVisitDate,
-    '临床标签': p.tags.join(','),
+    '临床标签': (p.tags || []).join(','),
     '过敏史': p.allergies || '',
     '家庭住址': p.address || '',
   }));
@@ -1940,7 +1940,7 @@ const extractBase64Images = (text: string): { cleanText: string; images: string[
 const extractCsvImages = (cell: string): string[] => {
   if (!cell || !cell.includes('data:image/')) return [];
   const parts = cell
-    .split(/\|\|\||\n+data:image\/(?=)/)
+    .split(/\|\|\||(?:\r?\n)+(?=\s*data:image\/)/)
     .map((p) => p.trim())
     .filter(Boolean);
   const results: string[] = [];
@@ -1958,37 +1958,54 @@ const extractCsvImages = (cell: string): string[] => {
   return Array.from(new Set(results));
 };
 
-// Detect dominant CSV delimiter (comma, tab, or semicolon) from first non-empty delimited line outside quotes
+// Detect dominant CSV delimiter (comma, tab, or semicolon) across the first logical records outside quotes
 const detectCsvDelimiter = (text: string): ',' | '\t' | ';' => {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim()).slice(0, 5);
-  let sample = lines[0] || '';
-  for (const line of lines) {
-    if (line.includes(',') || line.includes('\t') || line.includes(';')) {
-      sample = line;
-      break;
-    }
-  }
-  let comma = 0;
-  let tab = 0;
-  let semi = 0;
+  const clean = text.replace(/^\uFEFF/, '');
   let inQuotes = false;
-  for (let i = 0; i < sample.length; i++) {
-    const ch = sample[i];
+  let logicalRows = 0;
+  let curComma = 0;
+  let curTab = 0;
+  let curSemi = 0;
+  let bestScore = 0;
+  let bestDelim: ',' | '\t' | ';' = ',';
+
+  const commitRow = () => {
+    const maxCount = Math.max(curComma, curTab, curSemi);
+    if (maxCount > bestScore) {
+      bestScore = maxCount;
+      if (curTab > curComma && curTab >= curSemi) bestDelim = '\t';
+      else if (curSemi > curComma && curSemi > curTab) bestDelim = ';';
+      else bestDelim = ',';
+    }
+    curComma = 0;
+    curTab = 0;
+    curSemi = 0;
+    logicalRows++;
+  };
+
+  for (let i = 0; i < clean.length && logicalRows < 10; i++) {
+    const ch = clean[i];
+    const next = clean[i + 1];
     if (ch === '"') {
-      if (inQuotes && sample[i + 1] === '"') {
+      if (inQuotes && next === '"') {
         i++;
       } else {
         inQuotes = !inQuotes;
       }
     } else if (!inQuotes) {
-      if (ch === ',') comma++;
-      else if (ch === '\t') tab++;
-      else if (ch === ';') semi++;
+      if (ch === ',') curComma++;
+      else if (ch === '\t') curTab++;
+      else if (ch === ';') curSemi++;
+      else if (ch === '\r' && next === '\n') {
+        commitRow();
+        i++;
+      } else if (ch === '\n' || ch === '\r') {
+        commitRow();
+      }
     }
   }
-  if (tab > comma && tab >= semi) return '\t';
-  if (semi > comma && semi > tab) return ';';
-  return ',';
+  commitRow();
+  return bestDelim;
 };
 
 // Parse CSV/TSV/semicolon-CSV text supporting quoted fields & newlines
@@ -2115,7 +2132,7 @@ const buildSingleNoteResult = (
 // Parse text-based content (JSON / TXT / MD / CSV / HTML / HTML-DOC)
 export const parseTextImport = (rawText: string, fileName = ''): ParsedImportResult => {
   const ext = fileName.split('.').pop()?.toLowerCase() || '';
-  const text = rawText.trim();
+  const text = rawText.replace(/^\uFEFF/, '').trim();
 
   // 1. Check JSON directly
   if (text.startsWith('{') || text.startsWith('[')) {
@@ -2261,8 +2278,350 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
     }
   }
 
-  // 2c. Structured plain-text TXT fallback (if embedded JSON block was stripped or edited manually)
-  if (text.includes('[患者档案]') || text.includes('[自拟方剂]')) {
+  // 2c. Dedicated CSV / TSV helper (runs before TXT/HTML fallbacks for .csv/.tsv or delimited table headers)
+  const isCsvExt = ext === 'csv' || ext === 'tsv';
+  const hasCsvDelimiter = text.includes(',') || text.includes('\t') || text.includes(';');
+  const firstHeaderSample = text.split(/\r?\n/).slice(0, 6).join('\n');
+  const hasPatientCsvHeader =
+    /(?:患者姓名|病人姓名|姓名|患者ID|病历号)/.test(firstHeaderSample) &&
+    /(?:就诊日期|看诊日期|诊疗记录|处方用药与医嘱|主诉|诊断|处方|药味|性别|年龄|电话|手机|联系方式|病历|病情|建档日期|患者ID)/.test(firstHeaderSample);
+  const hasFormulaCsvHeader =
+    text.includes(CSV_FORMULAS_MARKER) ||
+    (/(?:方名|方剂名称|方剂ID)/.test(firstHeaderSample) && /(?:组成|主治|分类|用法|来源|方剂图片)/.test(firstHeaderSample));
+
+  const tryParseCsvImport = (): ParsedImportResult | null => {
+    const markerLineMatch = text.match(
+      new RegExp(`^"?${CSV_FORMULAS_MARKER}"?(?:[,;\\t]*)(?:\\r?\\n|$)`, 'm')
+    );
+    const hasEmbeddedFormulasBlock = Boolean(markerLineMatch && markerLineMatch.index !== undefined);
+    const mainCsvText = hasEmbeddedFormulasBlock
+      ? text.slice(0, markerLineMatch!.index!).trim()
+      : !hasPatientCsvHeader && hasFormulaCsvHeader
+      ? ''
+      : text;
+    const formulasCsvText = hasEmbeddedFormulasBlock
+      ? text.slice(markerLineMatch!.index! + markerLineMatch![0].length).trim()
+      : !hasPatientCsvHeader && hasFormulaCsvHeader
+      ? text
+      : '';
+
+    const findHeaderIdx = (rowsList: string[][], patterns: string[]): number => {
+      const scanLimit = Math.min(rowsList.length, 6);
+      let bestIdx = 0;
+      let bestScore = -1;
+      for (let i = 0; i < scanLimit; i++) {
+        const cleanedCells = rowsList[i].map((c) => c.replace(/^\uFEFF/, '').trim());
+        const exactHits = patterns.filter((p) => cleanedCells.includes(p)).length;
+        const partialHits = patterns.filter((p) => cleanedCells.some((c) => c.includes(p))).length;
+        const multiColBonus = cleanedCells.length >= 2 ? 10 : 0;
+        const score = multiColBonus + exactHits * 3 + partialHits;
+        if (partialHits > 0 && score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    };
+
+    const importedFormulas: FormulaTemplate[] = [];
+    if (formulasCsvText) {
+      const fRows = parseCsvRows(formulasCsvText);
+      const fHeaderRowIdx = findHeaderIdx(fRows, ['方剂ID', '方名', '方剂名称']);
+      if (fRows.length > fHeaderRowIdx + 1) {
+        const fHeader = fRows[fHeaderRowIdx].map((h) => h.replace(/^\uFEFF/, '').trim());
+        const fIdx = (...names: string[]) => {
+          for (const name of names) {
+            const exact = fHeader.findIndex((h) => h === name);
+            if (exact !== -1) return exact;
+          }
+          for (const name of names) {
+            const partial = fHeader.findIndex(
+              (h) => h.includes(name) && !(name === '方剂图片' && h.includes('数量'))
+            );
+            if (partial !== -1) return partial;
+          }
+          return -1;
+        };
+        const iFid = fIdx('方剂ID');
+        const iName = fIdx('方名', '方剂名称');
+        const iCat = fIdx('分类', '类别');
+        const iSrc = fIdx('来源', '出处');
+        const iComp = fIdx('组成', '药味');
+        const iInd = fIdx('主治', '功效');
+        const iUsage = fIdx('用法', '煎服法');
+        const iContra = fIdx('禁忌', '注意');
+        const iOrig = fIdx('原文', '备注');
+        const iRawDosage = fIdx('原方剂量');
+        const iModernDosage = fIdx('现代折算剂量', '现代折算');
+        const iImgs = fIdx('方剂图片Base64', '图片Base64', '方剂图片');
+        const iCreated = fIdx('创建时间');
+        const iUpdated = fIdx('更新时间');
+
+        for (let r = fHeaderRowIdx + 1; r < fRows.length; r++) {
+          const cols = fRows[r];
+          if (!cols || cols.every((c) => !c.trim())) continue;
+          const rawImgStr = iImgs !== -1 ? cols[iImgs] || '' : '';
+          const imgs = rawImgStr ? extractCsvImages(rawImgStr) : [];
+          const nameVal = iName !== -1 ? (cols[iName] || '').trim() : '';
+          if (!nameVal && imgs.length === 0) continue;
+          importedFormulas.push(
+            normalizeFormulaTemplate(
+              {
+                id: iFid !== -1 ? cols[iFid]?.trim() : undefined,
+                name: nameVal,
+                category: iCat !== -1 ? cols[iCat]?.trim() : '自拟方',
+                source: iSrc !== -1 ? cols[iSrc]?.trim() : 'CSV导入',
+                composition: iComp !== -1 ? parseHerbComposition(cols[iComp]) : [],
+                indication: iInd !== -1 ? cols[iInd]?.trim() : '',
+                usage: iUsage !== -1 ? cols[iUsage]?.trim() : '',
+                contraindication: iContra !== -1 ? cols[iContra]?.trim() : '',
+                originalText: iOrig !== -1 ? cols[iOrig]?.trim() : '',
+                rawDosage: iRawDosage !== -1 ? cols[iRawDosage]?.trim() : '',
+                modernDosage: iModernDosage !== -1 ? cols[iModernDosage]?.trim() : '',
+                images: imgs,
+                createdAt: iCreated !== -1 && Number(cols[iCreated]) ? Number(cols[iCreated]) : undefined,
+                updatedAt: iUpdated !== -1 && Number(cols[iUpdated]) ? Number(cols[iUpdated]) : undefined,
+                isCustom: true,
+              },
+              r - fHeaderRowIdx - 1
+            )
+          );
+        }
+      }
+    }
+
+    const rows = mainCsvText ? parseCsvRows(mainCsvText) : [];
+    const headerRowIdx =
+      rows.length > 0 ? findHeaderIdx(rows, ['患者ID', '患者姓名', '病人姓名', '姓名', '就诊日期', '诊疗记录']) : 0;
+    if (rows.length > headerRowIdx + 1) {
+      const header = rows[headerRowIdx].map((h) => h.replace(/^\uFEFF/, '').trim());
+      const colIdxAny = (
+        names: string[],
+        exclude?: (headerCell: string) => boolean
+      ) => {
+        for (const name of names) {
+          const exact = header.findIndex((h) => h === name && (!exclude || !exclude(h)));
+          if (exact !== -1) return exact;
+        }
+        for (const name of names) {
+          const partial = header.findIndex((h) => h.includes(name) && (!exclude || !exclude(h)));
+          if (partial !== -1) return partial;
+        }
+        return -1;
+      };
+      const idxPid = colIdxAny(['患者ID', '病历号']);
+      const idxName = colIdxAny(['患者姓名', '病人姓名', '姓名', '患者', '病人', 'name'], (h) => h.includes('ID'));
+      const idxGender = colIdxAny(['性别', 'gender']);
+      const idxAge = colIdxAny(['年龄', 'age']);
+      const idxPhone = colIdxAny(['电话', '手机号', '手机', '联系方式', 'phone']);
+      const idxPinyin = colIdxAny(['拼音', 'pinyin']);
+      const idxTags = colIdxAny(['标签', '临床标签', 'tags']);
+      const idxAllergy = colIdxAny(['过敏史', '过敏']);
+      const idxAddress = colIdxAny(['家庭住址', '住址', '地址']);
+      const idxFirstVisit = colIdxAny(['建档日期', '首诊日期']);
+
+      const idxVid = colIdxAny(['医案ID', '就诊ID']);
+      const idxDate = colIdxAny(['就诊日期', '看诊日期', '日期'], (h) => h.includes('建档') || h.includes('首诊'));
+      const idxType = colIdxAny(['就诊类型', '类型']);
+
+      // New 3-section columns (+ flexible aliases)
+      const idxExam = colIdxAny(['诊疗记录', '现病史', '病情记录', '病情', '病历内容', '病历'], (h) => h.includes('图片'));
+      const idxRx = colIdxAny(['处方用药与医嘱', '处方内容', '处方用药', '处方', '方药'], (h) => h.includes('图片'));
+      const idxAdvice = colIdxAny(['患者备注', '备注', '医嘱', '注意事项'], (h) => h.includes('处方用药'));
+      const idxExamImgs = colIdxAny(['诊疗图片Base64', '诊疗图片', '检查图片'], (h) => h.includes('数量'));
+      const idxRxImgs = colIdxAny(['处方图片Base64', '处方图片'], (h) => h.includes('数量'));
+
+      // Legacy fallback columns
+      const idxChief = colIdxAny(['主诉']);
+      const idxDiag = colIdxAny(['中医诊断', '诊断']);
+      const idxSyn = colIdxAny(['中医证候', '证候']);
+      const idxPatho = colIdxAny(['病机分析', '病机']);
+      const idxFormula = colIdxAny(['方剂名称', '方剂']);
+      const idxDoses = colIdxAny(['剂数']);
+      const idxHerbs = colIdxAny(['药味组成', '药味明细', '药味']);
+      const idxUsage = colIdxAny(['煎服法', '用法']);
+      const idxImgs = colIdxAny(['图片Base64', '附图', '图片'], (h) => h.includes('数量'));
+
+      if (idxName !== -1 || idxPid !== -1 || idxExam !== -1 || idxRx !== -1) {
+        const patientMap = new Map<string, Patient>();
+        const parsedVisits: VisitRecord[] = [];
+        const today = getDateStamp();
+
+        for (let r = headerRowIdx + 1; r < rows.length; r++) {
+          const cols = rows[r];
+          if (!cols || cols.every((c) => !c.trim())) continue;
+          const pNameRaw = idxName !== -1 ? (cols[idxName] || '').trim() : '';
+          const pId = (idxPid !== -1 && cols[idxPid]?.trim()) || '';
+          const pName = pNameRaw || pId || `CSV患者_${r}`;
+          const mapKey = pId || pName;
+          let patient = patientMap.get(mapKey);
+          const tagsRaw = idxTags !== -1 ? (cols[idxTags] || '').trim() : '';
+          const parsedTags =
+            idxTags !== -1
+              ? tagsRaw && tagsRaw !== '无'
+                ? tagsRaw.split(/[|｜,，;；]/).map((t) => t.trim()).filter(Boolean)
+                : []
+              : ['CSV导入'];
+          const phoneVal = idxPhone !== -1 ? (cols[idxPhone] || '').trim() : '';
+          const pinyinVal = idxPinyin !== -1 ? (cols[idxPinyin] || '').trim() : '';
+          const allergyVal = idxAllergy !== -1 ? (cols[idxAllergy] || '').trim() : undefined;
+          const addressVal = idxAddress !== -1 ? (cols[idxAddress] || '').trim() : undefined;
+          const firstVisitVal = idxFirstVisit !== -1 ? (cols[idxFirstVisit] || '').trim() : '';
+          const rawAge = idxAge !== -1 ? (cols[idxAge] || '').trim() : '';
+          const ageVal = rawAge !== '' && !Number.isNaN(Number(rawAge)) ? Number(rawAge) : 40;
+
+          if (!patient) {
+            patient = {
+              id: pId || `p-csv-${Date.now()}-${r}`,
+              name: pName,
+              gender: idxGender !== -1 && (cols[idxGender] || '').trim() === '女' ? '女' : '男',
+              age: ageVal,
+              phone: phoneVal,
+              pinyin: pinyinVal || pName.toLowerCase(),
+              firstVisitDate: firstVisitVal || today,
+              tags: parsedTags,
+              ...(allergyVal !== undefined ? { allergies: allergyVal } : {}),
+              ...(addressVal !== undefined ? { address: addressVal } : {}),
+            };
+            patientMap.set(mapKey, patient);
+          } else {
+            if (!patient.phone && phoneVal) patient.phone = phoneVal;
+            if (!patient.allergies && allergyVal) patient.allergies = allergyVal;
+            if (!patient.address && addressVal) patient.address = addressVal;
+            if (patient.tags.length === 0 && parsedTags.length > 0) patient.tags = parsedTags;
+          }
+
+          let examImgs: string[] = [];
+          let rxImgs: string[] = [];
+          if (idxExamImgs !== -1 || idxRxImgs !== -1) {
+            if (idxExamImgs !== -1 && cols[idxExamImgs]) {
+              examImgs = extractCsvImages(cols[idxExamImgs]);
+            }
+            if (idxRxImgs !== -1 && cols[idxRxImgs]) {
+              rxImgs = extractCsvImages(cols[idxRxImgs]);
+            }
+          } else {
+            const rawImgCell = idxImgs !== -1 ? cols[idxImgs] || '' : cols.join('\n');
+            examImgs = extractCsvImages(rawImgCell);
+          }
+          const allImgs = Array.from(new Set([...examImgs, ...rxImgs]));
+
+          const rawVid = idxVid !== -1 ? (cols[idxVid] || '').trim() : '';
+          const rawDate = idxDate !== -1 ? (cols[idxDate] || '').trim() : '';
+          const examContentRaw = idxExam !== -1 ? (cols[idxExam] || '').trim() : '';
+          const examContent = examContentRaw === '无' ? '' : examContentRaw;
+          const rxContentRaw = idxRx !== -1 ? (cols[idxRx] || '').trim() : '';
+          const rawRxContent = rxContentRaw === '无' ? '' : rxContentRaw;
+          const explicitAdvice = idxAdvice !== -1 ? (cols[idxAdvice] || '').trim() : '';
+          const splitRx = splitPrescriptionAndAdvice(rawRxContent, explicitAdvice);
+          const chiefVal = idxChief !== -1 ? (cols[idxChief] || '').trim() : '';
+          const diagVal = idxDiag !== -1 ? (cols[idxDiag] || '').trim() : '';
+          const pathoVal = idxPatho !== -1 ? (cols[idxPatho] || '').trim() : '';
+          const formulaVal = idxFormula !== -1 ? (cols[idxFormula] || '').trim() : '';
+          const herbsRaw = idxHerbs !== -1 ? (cols[idxHerbs] || '').trim() : '';
+          const usageVal = idxUsage !== -1 ? (cols[idxUsage] || '').trim() : '';
+
+          // Skip visit creation for zero-visit archived patient rows
+          const hasVisitData = Boolean(
+            rawVid ||
+              rawDate ||
+              examContent ||
+              splitRx.prescription ||
+              splitRx.advice ||
+              chiefVal ||
+              diagVal ||
+              pathoVal ||
+              formulaVal ||
+              herbsRaw ||
+              allImgs.length > 0
+          );
+          if (!hasVisitData) continue;
+
+          const herbs = herbsRaw
+            .split(/[|;；]/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .map((item) => {
+              const [namePart, ...rest] = item.split(':');
+              if (rest.length > 0) {
+                return { name: namePart.trim(), dosage: rest.join(':').trim() };
+              }
+              const m = item.match(/^([^\d\s]+)\s*(.*)$/);
+              return { name: m?.[1] || item, dosage: m?.[2] || '10g' };
+            });
+
+          parsedVisits.push(
+            normalizeVisitRecord({
+              id: rawVid || `v-csv-${Date.now()}-${r}`,
+              patientId: patient.id,
+              patientName: patient.name,
+              date: rawDate || `${today} 12:00`,
+              visitType: idxType !== -1 && (cols[idxType] || '').trim() === '初诊' ? '初诊' : '复诊',
+              wangZhen: { complexion: '', spirit: '', tongueBody: '', tongueCoat: '' },
+              wenZhen: { voice: '', breath: '' },
+              wenZhenInquiry: {
+                chiefComplaint: examContent ? '' : chiefVal,
+                presentIllness: cleanLegacyExamText(examContent),
+                coldHeat: '',
+                sweat: '',
+                headBody: '',
+                dietDigest: '',
+                sleep: '',
+                stoolsUrine: '',
+              },
+              qieZhen: { pulse: '' },
+              diagnosis: diagVal,
+              syndrome: idxSyn !== -1 ? (cols[idxSyn] || '').trim() : '',
+              pathogenesis: pathoVal,
+              formulaName: splitRx.prescription ? '' : formulaVal,
+              herbs,
+              dosesCount: idxDoses !== -1 ? parseInt((cols[idxDoses] || '').trim() || '0', 10) || 0 : 0,
+              usage: usageVal,
+              advice: splitRx.advice,
+              customContent: cleanLegacyPrescriptionText(splitRx.prescription),
+              images: allImgs,
+              sectionImages: {
+                exam: examImgs,
+                prescription: rxImgs,
+              },
+            })
+          );
+        }
+
+        const parsedPatients = Array.from(patientMap.values());
+        return {
+          mode: 'structured',
+          patients: parsedPatients,
+          visits: parsedVisits,
+          customFormulas: importedFormulas,
+          imageCount: countImages(parsedVisits, importedFormulas),
+          sourceFormat: 'CSV',
+        };
+      }
+    }
+
+    // Handle formula-only CSV files cleanly (never wipe patients/visits)
+    if (importedFormulas.length > 0) {
+      return {
+        mode: 'structured',
+        patients: [],
+        visits: [],
+        customFormulas: importedFormulas,
+        imageCount: countFormulaImages(importedFormulas),
+        sourceFormat: 'CSV方剂',
+      };
+    }
+
+    return null;
+  };
+
+  if (isCsvExt || (hasCsvDelimiter && (hasPatientCsvHeader || hasFormulaCsvHeader))) {
+    const csvParsed = tryParseCsvImport();
+    if (csvParsed) return csvParsed;
+  }
+
+  // 2d. Structured plain-text TXT fallback (if embedded JSON block was stripped or edited manually)
+  if (!isCsvExt && (text.includes('[患者档案]') || text.includes('[自拟方剂]'))) {
     const formulaSectionIdx = text.indexOf('[自拟方剂]');
     const patientSectionText =
       formulaSectionIdx >= 0 ? text.slice(0, formulaSectionIdx) : text;
@@ -2283,7 +2642,9 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
       const pLineMatch = block.match(/\[患者档案\]\s*姓名[：:]\s*([^|\n]+)(?:\|\s*性别[：:]\s*([^|\n]+))?(?:\|\s*年龄[：:]\s*(\d+))?(?:\|\s*电话[：:]\s*([^\n|]+))?/);
       const pName = (pLineMatch?.[1] || '').trim() || `TXT患者_${bIdx + 1}`;
       const pGender: '男' | '女' = (pLineMatch?.[2] || '').trim() === '女' ? '女' : '男';
-      const pAge = parseInt(pLineMatch?.[3] || '40', 10) || 40;
+      const rawAgeTxt = pLineMatch?.[3]?.trim();
+      const parsedAgeTxt = rawAgeTxt !== undefined && rawAgeTxt !== '' ? parseInt(rawAgeTxt, 10) : NaN;
+      const pAge = !Number.isNaN(parsedAgeTxt) ? parsedAgeTxt : 40;
       const pPhoneRaw = (pLineMatch?.[4] || '').trim();
       const pPhone = pPhoneRaw === '无' ? '' : pPhoneRaw;
 
@@ -2415,290 +2776,6 @@ export const parseTextImport = (rawText: string, fileName = ''): ParsedImportRes
     }
   }
 
-  // 3. Check CSV / TSV format (supports new 3-section CSV with 患者备注/拼音, zero-visit rows,
-  //    custom formulas block, formula-only CSV, leading title rows, ;/\t delimiters, and legacy CSV aliases)
-  const hasCsvDelimiter = text.includes(',') || text.includes('\t') || text.includes(';');
-  const hasPatientCsvHeader =
-    /(?:患者姓名|病人姓名|姓名|患者ID)/.test(text) &&
-    /(?:就诊日期|诊疗记录|处方用药与医嘱|主诉|诊断|处方|药味|性别|年龄|电话|手机|联系方式|病历|病情)/.test(text);
-  const hasFormulaCsvHeader =
-    text.includes(CSV_FORMULAS_MARKER) ||
-    (/(?:方名|方剂名称|方剂ID)/.test(text) && /(?:组成|主治|分类|用法|来源|方剂图片)/.test(text));
-
-  if (ext === 'csv' || ext === 'tsv' || (hasCsvDelimiter && (hasPatientCsvHeader || hasFormulaCsvHeader))) {
-    const markerIdx = text.indexOf(CSV_FORMULAS_MARKER);
-    const hasEmbeddedFormulasBlock = markerIdx >= 0;
-    const mainCsvText = hasEmbeddedFormulasBlock
-      ? text.slice(0, markerIdx).trim()
-      : !hasPatientCsvHeader && hasFormulaCsvHeader
-      ? ''
-      : text;
-    const formulasCsvText = hasEmbeddedFormulasBlock
-      ? text.slice(markerIdx + CSV_FORMULAS_MARKER.length).trim()
-      : !hasPatientCsvHeader && hasFormulaCsvHeader
-      ? text
-      : '';
-
-    const findHeaderIdx = (rowsList: string[][], patterns: string[]): number => {
-      const scanLimit = Math.min(rowsList.length, 5);
-      for (let i = 0; i < scanLimit; i++) {
-        const joined = rowsList[i].map((c) => c.trim()).join('|');
-        if (patterns.some((p) => joined.includes(p))) return i;
-      }
-      return 0;
-    };
-
-    const importedFormulas: FormulaTemplate[] = [];
-    if (formulasCsvText) {
-      const fRows = parseCsvRows(formulasCsvText);
-      const fHeaderRowIdx = findHeaderIdx(fRows, ['方剂ID', '方名', '方剂名称']);
-      if (fRows.length > fHeaderRowIdx + 1) {
-        const fHeader = fRows[fHeaderRowIdx].map((h) => h.trim());
-        const fIdx = (...names: string[]) => {
-          for (const name of names) {
-            const exact = fHeader.findIndex((h) => h === name);
-            if (exact !== -1) return exact;
-          }
-          for (const name of names) {
-            const partial = fHeader.findIndex((h) => h.includes(name));
-            if (partial !== -1) return partial;
-          }
-          return -1;
-        };
-        const iFid = fIdx('方剂ID');
-        const iName = fIdx('方名', '方剂名称');
-        const iCat = fIdx('分类', '类别');
-        const iSrc = fIdx('来源', '出处');
-        const iComp = fIdx('组成', '药味');
-        const iInd = fIdx('主治', '功效');
-        const iUsage = fIdx('用法', '煎服法');
-        const iContra = fIdx('禁忌', '注意');
-        const iOrig = fIdx('原文', '备注');
-        const iImgs = fIdx('方剂图片Base64', '图片Base64', '方剂图片');
-        const iCreated = fIdx('创建时间');
-        const iUpdated = fIdx('更新时间');
-
-        for (let r = fHeaderRowIdx + 1; r < fRows.length; r++) {
-          const cols = fRows[r];
-          if (!cols || cols.every((c) => !c.trim())) continue;
-          const rawImgStr = iImgs !== -1 ? cols[iImgs] || '' : '';
-          const imgs = rawImgStr ? extractCsvImages(rawImgStr) : [];
-          const nameVal = iName !== -1 ? (cols[iName] || '').trim() : '';
-          if (!nameVal && imgs.length === 0) continue;
-          importedFormulas.push(
-            normalizeFormulaTemplate(
-              {
-                id: iFid !== -1 ? cols[iFid]?.trim() : undefined,
-                name: nameVal,
-                category: iCat !== -1 ? cols[iCat]?.trim() : '自拟方',
-                source: iSrc !== -1 ? cols[iSrc]?.trim() : 'CSV导入',
-                composition: iComp !== -1 ? parseHerbComposition(cols[iComp]) : [],
-                indication: iInd !== -1 ? cols[iInd]?.trim() : '',
-                usage: iUsage !== -1 ? cols[iUsage]?.trim() : '',
-                contraindication: iContra !== -1 ? cols[iContra]?.trim() : '',
-                originalText: iOrig !== -1 ? cols[iOrig]?.trim() : '',
-                images: imgs,
-                createdAt: iCreated !== -1 && Number(cols[iCreated]) ? Number(cols[iCreated]) : undefined,
-                updatedAt: iUpdated !== -1 && Number(cols[iUpdated]) ? Number(cols[iUpdated]) : undefined,
-                isCustom: true,
-              },
-              r - fHeaderRowIdx - 1
-            )
-          );
-        }
-      }
-    }
-
-    const rows = mainCsvText ? parseCsvRows(mainCsvText) : [];
-    const headerRowIdx = rows.length > 0 ? findHeaderIdx(rows, ['患者姓名', '病人姓名', '姓名', '患者ID']) : 0;
-    if (rows.length > headerRowIdx + 1) {
-      const header = rows[headerRowIdx].map((h) => h.trim());
-      const colIdxAny = (...names: string[]) => {
-        for (const name of names) {
-          const exact = header.findIndex((h) => h === name);
-          if (exact !== -1) return exact;
-        }
-        for (const name of names) {
-          const partial = header.findIndex((h) => h.includes(name));
-          if (partial !== -1) return partial;
-        }
-        return -1;
-      };
-      const idxPid = colIdxAny('患者ID', '病历号');
-      const idxName = colIdxAny('患者姓名', '病人姓名', '姓名', 'name');
-      const idxGender = colIdxAny('性别', 'gender');
-      const idxAge = colIdxAny('年龄', 'age');
-      const idxPhone = colIdxAny('电话', '手机号', '手机', '联系方式', 'phone');
-      const idxPinyin = colIdxAny('拼音', 'pinyin');
-      const idxTags = colIdxAny('标签', '临床标签', 'tags');
-      const idxAllergy = colIdxAny('过敏史', '过敏');
-      const idxAddress = colIdxAny('家庭住址', '住址', '地址');
-      const idxFirstVisit = colIdxAny('建档日期', '首诊日期');
-
-      const idxVid = colIdxAny('医案ID', '就诊ID');
-      const idxDate = colIdxAny('就诊日期', '看诊日期', '日期');
-      const idxType = colIdxAny('就诊类型', '类型');
-
-      // New 3-section columns (+ flexible aliases)
-      const idxExam = colIdxAny('诊疗记录', '现病史', '病情记录', '病情', '病历内容', '病历');
-      const idxRx = colIdxAny('处方用药与医嘱', '处方内容', '处方用药', '处方', '方药');
-      const idxAdvice = colIdxAny('患者备注', '备注', '医嘱', '注意事项');
-      const idxExamImgs = colIdxAny('诊疗图片Base64', '诊疗图片', '检查图片');
-      const idxRxImgs = colIdxAny('处方图片Base64', '处方图片');
-
-      // Legacy fallback columns
-      const idxChief = colIdxAny('主诉');
-      const idxDiag = colIdxAny('中医诊断', '诊断');
-      const idxSyn = colIdxAny('中医证候', '证候');
-      const idxFormula = colIdxAny('方剂名称', '方剂');
-      const idxDoses = colIdxAny('剂数');
-      const idxHerbs = colIdxAny('药味组成', '药味明细', '药味');
-      const idxImgs = colIdxAny('图片Base64', '附图');
-
-      if (idxName !== -1) {
-        const patientMap = new Map<string, Patient>();
-        const parsedVisits: VisitRecord[] = [];
-        const today = getDateStamp();
-
-        for (let r = headerRowIdx + 1; r < rows.length; r++) {
-          const cols = rows[r];
-          if (!cols || cols.every((c) => !c.trim())) continue;
-          const pName = (cols[idxName] || '').trim() || `CSV患者_${r}`;
-          const pId = (idxPid !== -1 && cols[idxPid]?.trim()) || '';
-          const mapKey = pId || pName;
-          let patient = patientMap.get(mapKey);
-          if (!patient) {
-            const tagsRaw = idxTags !== -1 ? (cols[idxTags] || '').trim() : '';
-            patient = {
-              id: pId || `p-csv-${Date.now()}-${r}`,
-              name: pName,
-              gender: (cols[idxGender] || '').trim() === '女' ? '女' : '男',
-              age: parseInt((cols[idxAge] || '').trim() || '40', 10) || 40,
-              phone: idxPhone !== -1 ? (cols[idxPhone] || '').trim() : '',
-              pinyin: (idxPinyin !== -1 && cols[idxPinyin]?.trim()) || pName.toLowerCase(),
-              firstVisitDate: (idxFirstVisit !== -1 && cols[idxFirstVisit]?.trim()) || today,
-              tags: tagsRaw ? tagsRaw.split(/[|｜,，;；]/).map((t) => t.trim()).filter(Boolean) : ['CSV导入'],
-              allergies: idxAllergy !== -1 ? (cols[idxAllergy] || '').trim() : undefined,
-              address: idxAddress !== -1 ? (cols[idxAddress] || '').trim() : undefined,
-            };
-            patientMap.set(mapKey, patient);
-          }
-
-          let examImgs: string[] = [];
-          let rxImgs: string[] = [];
-          if (idxExamImgs !== -1 || idxRxImgs !== -1) {
-            if (idxExamImgs !== -1 && cols[idxExamImgs]) {
-              examImgs = extractCsvImages(cols[idxExamImgs]);
-            }
-            if (idxRxImgs !== -1 && cols[idxRxImgs]) {
-              rxImgs = extractCsvImages(cols[idxRxImgs]);
-            }
-          } else {
-            const rawImgCell = idxImgs !== -1 ? (cols[idxImgs] || '') : cols.join('\n');
-            examImgs = extractCsvImages(rawImgCell);
-          }
-          const allImgs = Array.from(new Set([...examImgs, ...rxImgs]));
-
-          const rawVid = idxVid !== -1 ? (cols[idxVid] || '').trim() : '';
-          const rawDate = idxDate !== -1 ? (cols[idxDate] || '').trim() : '';
-          const examContentRaw = idxExam !== -1 ? (cols[idxExam] || '').trim() : '';
-          const examContent = examContentRaw === '无' ? '' : examContentRaw;
-          const rxContentRaw = idxRx !== -1 ? (cols[idxRx] || '').trim() : '';
-          const rawRxContent = rxContentRaw === '无' ? '' : rxContentRaw;
-          const explicitAdvice = idxAdvice !== -1 ? (cols[idxAdvice] || '').trim() : '';
-          const splitRx = splitPrescriptionAndAdvice(rawRxContent, explicitAdvice);
-          const chiefVal = idxChief !== -1 ? (cols[idxChief] || '').trim() : '';
-          const diagVal = idxDiag !== -1 ? (cols[idxDiag] || '').trim() : '';
-          const formulaVal = idxFormula !== -1 ? (cols[idxFormula] || '').trim() : '';
-          const herbsRaw = idxHerbs !== -1 ? (cols[idxHerbs] || '').trim() : '';
-
-          // Skip visit creation for zero-visit archived patient rows
-          const hasVisitData = Boolean(
-            rawVid ||
-              rawDate ||
-              examContent ||
-              splitRx.prescription ||
-              splitRx.advice ||
-              chiefVal ||
-              diagVal ||
-              formulaVal ||
-              herbsRaw ||
-              allImgs.length > 0
-          );
-          if (!hasVisitData) continue;
-
-          const herbs = herbsRaw
-            .split(/[;；]/)
-            .map((s) => s.trim())
-            .filter(Boolean)
-            .map((item) => {
-              const m = item.match(/^([^\d\s]+)\s*(.*)$/);
-              return { name: m?.[1] || item, dosage: m?.[2] || '10g' };
-            });
-
-          parsedVisits.push(
-            normalizeVisitRecord({
-              id: rawVid || `v-csv-${Date.now()}-${r}`,
-              patientId: patient.id,
-              patientName: patient.name,
-              date: rawDate || `${today} 12:00`,
-              visitType: (idxType !== -1 && (cols[idxType] || '').trim() === '复诊') ? '复诊' : '初诊',
-              wangZhen: { complexion: '', spirit: '', tongueBody: '', tongueCoat: '' },
-              wenZhen: { voice: '', breath: '' },
-              wenZhenInquiry: {
-                chiefComplaint: examContent ? '' : chiefVal,
-                presentIllness: cleanLegacyExamText(examContent),
-                coldHeat: '',
-                sweat: '',
-                headBody: '',
-                dietDigest: '',
-                sleep: '',
-                stoolsUrine: '',
-              },
-              qieZhen: { pulse: '' },
-              diagnosis: diagVal,
-              syndrome: idxSyn !== -1 ? (cols[idxSyn] || '').trim() : '',
-              pathogenesis: '',
-              formulaName: splitRx.prescription ? '' : formulaVal,
-              herbs,
-              dosesCount: idxDoses !== -1 ? (parseInt((cols[idxDoses] || '').trim() || '0', 10) || 0) : 0,
-              usage: '',
-              advice: splitRx.advice,
-              customContent: cleanLegacyPrescriptionText(splitRx.prescription),
-              images: allImgs,
-              sectionImages: {
-                exam: examImgs,
-                prescription: rxImgs,
-              },
-            })
-          );
-        }
-
-        const parsedPatients = Array.from(patientMap.values());
-        return {
-          mode: 'structured',
-          patients: parsedPatients,
-          visits: parsedVisits,
-          customFormulas: importedFormulas,
-          imageCount: countImages(parsedVisits, importedFormulas),
-          sourceFormat: 'CSV',
-        };
-      }
-    }
-
-    // Handle formula-only CSV files cleanly (never wipe patients/visits)
-    if (importedFormulas.length > 0) {
-      return {
-        mode: 'structured',
-        patients: [],
-        visits: [],
-        customFormulas: importedFormulas,
-        imageCount: countFormulaImages(importedFormulas),
-        sourceFormat: 'CSV方剂',
-      };
-    }
-  }
-
   // 4. HTML or HTML-based .doc external file
   if (ext === 'html' || ext === 'htm' || ext === 'doc' || text.startsWith('<html') || text.startsWith('<!DOCTYPE')) {
     const doc = new DOMParser().parseFromString(text, 'text/html');
@@ -2774,11 +2851,15 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
         const name = String(row['姓名'] || '').trim();
         if (!name) return;
         const id = String(row['患者ID'] || `p-xlsx-${Date.now()}-${idx}`);
+        const parsedXlsxAge =
+          row['年龄'] !== undefined && row['年龄'] !== '' && !Number.isNaN(Number(row['年龄']))
+            ? Number(row['年龄'])
+            : 40;
         patientMapById.set(id, {
           id,
           name,
           gender: row['性别'] === '女' ? '女' : '男',
-          age: Number(row['年龄']) || 40,
+          age: parsedXlsxAge,
           phone: String(row['电话'] || ''),
           pinyin: String(row['拼音'] || name.toLowerCase()),
           firstVisitDate: String(row['建档日期'] || getDateStamp()),
@@ -2804,11 +2885,15 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
 
       const pId = String(row['患者ID'] || `p-xlsx-auto-${Date.now()}-${idx}`);
       if (!patientMapById.has(pId)) {
+        const parsedRowAge =
+          row['年龄'] !== undefined && row['年龄'] !== '' && !Number.isNaN(Number(row['年龄']))
+            ? Number(row['年龄'])
+            : 40;
         patientMapById.set(pId, {
           id: pId,
           name: pName || `Excel患者_${idx + 1}`,
           gender: row['性别'] === '女' ? '女' : '男',
-          age: Number(row['年龄']) || 40,
+          age: parsedRowAge,
           phone: String(row['电话'] || ''),
           pinyin: (pName || 'excel').toLowerCase(),
           firstVisitDate: today,
@@ -3165,11 +3250,13 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
           const name = kv.get('患者档案') || '导入患者';
           const pid = kv.get('患者ID') || `p-docx-${Date.now()}-${parsedPatients.length}`;
           const addr = kv.get('住址');
+          const rawDocxAge = kv.get('年龄');
+          const parsedDocxAge = rawDocxAge !== undefined && rawDocxAge !== '' ? parseInt(rawDocxAge, 10) : NaN;
           currentPatient = {
             id: pid,
             name,
             gender: kv.get('性别') === '女' ? '女' : '男',
-            age: parseInt(kv.get('年龄') || '40', 10) || 40,
+            age: !Number.isNaN(parsedDocxAge) ? parsedDocxAge : 40,
             phone: kv.get('电话') === '无' ? '' : kv.get('电话') || '',
             pinyin: name.toLowerCase(),
             firstVisitDate: kv.get('建档日期') || today,
@@ -3376,7 +3463,14 @@ export const parseBinaryFileImport = async (file: File): Promise<ParsedImportRes
       }
 
       if (parsedPatients.length > 0 || parsedFormulas.length > 0) {
-        const normalizedVisits = parsedVisits.map((v) => normalizeVisitRecord(v));
+        const normalizedVisits = parsedVisits.map((v) => {
+          const splitRx = splitPrescriptionAndAdvice(v.customContent || '', v.advice);
+          return normalizeVisitRecord({
+            ...v,
+            customContent: splitRx.prescription,
+            advice: splitRx.advice,
+          });
+        });
         return {
           mode: 'structured',
           patients: parsedPatients,

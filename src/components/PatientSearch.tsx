@@ -31,10 +31,10 @@ export const PatientSearch: React.FC<PatientSearchProps> = ({
     const term = searchTerm.trim().toLowerCase();
     if (!term) return true;
     return (
-      p.name.toLowerCase().includes(term) ||
-      p.phone.includes(term) ||
-      p.pinyin.toLowerCase().includes(term) ||
-      p.tags.some(t => t.toLowerCase().includes(term))
+      (p.name || '').toLowerCase().includes(term) ||
+      (p.phone || '').includes(term) ||
+      (p.pinyin || '').toLowerCase().includes(term) ||
+      (p.tags || []).some(t => t.toLowerCase().includes(term))
     );
   });
 

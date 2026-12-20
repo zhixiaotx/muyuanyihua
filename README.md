@@ -10,12 +10,12 @@
 
 ```text
 /
-├── 沐源医话操作手册说明书.md     # 【全平台操作手册 Markdown 版】面向中医师与开发者的保姆级教程（含 Web、Windows、Android、坚果云 WebDAV 图文配置、数据防丢等）。
-├── 沐源医话操作手册说明书.html    # 【离线网页版操作手册】独立医学排版网页，支持双击直接在浏览器阅读，自带一键“打印 / 存为 PDF”按钮。
-├── 沐源医话操作手册说明书.pdf     # 【标准 A4 排版官方 PDF 说明书】内置高质量中文字体编译出的官方 PDF 格式完整操作手册，可直接传输打印。
+├── 沐源医话操作手册说明书.md     # 【全平台操作手册 Markdown 版】零基础保姆级完整教程（含 Web/Windows/Android 安装、坚果云/Alist/NAS WebDAV 与 S3 云同步、8 大格式与云端 JSON 备份恢复、AI API 秘钥本地配置、使用注意事项及 App 更新数据安全）。
+├── 沐源医话操作手册说明书.html    # 【离线网页版操作手册】独立医学排版网页（同步镜像于 public/），支持双击直接在浏览器阅读，自带一键“打印 / 存为 PDF”与下载 Markdown 按钮。
+├── 沐源医话操作手册说明书.pdf     # 【标准 A4 排版官方 PDF 说明书】自动匹配开源中文字体编译生成（同步镜像于 public/），可直接传输打印。
 ├── data/                         # 【中医经典名方原始与合并数据集】存放 8 份《伤寒论》《金匮要略》原始资料，以及清洗去重合并后的总文件 `伤寒论与金匮要略经典方剂合集.json`（含 257 首纯正经方：方名、分类、主治与方歌、组成与剂量、原方/现代折算、煎服法、禁忌、仲景原文）。
 ├── scripts/
-│   ├── generate_pdf.cjs          # 【官方 PDF 说明书编译脚本】基于 pdfkit 与开源中文字体，自动编译生成 A4 排版《沐源医话操作手册说明书.pdf》。
+│   ├── generate_pdf.cjs          # 【官方 PDF 说明书编译脚本】基于 pdfkit 自动检测系统开源中文字体（`arphic` / `NotoSansCJK` / `wqy-zenhei` / `unifont.otf`），自动编译并同步输出根目录与 `public/` 下的《沐源医话操作手册说明书.pdf》。
 │   └── merge_all_formulas.py     # 【经典方剂去重清洗合并脚本】自动解析 /data 下 8 份《伤寒论》《金匮要略》原始 JSON，统一异体字与别名、合并补充字段、按原方提取药味剂量并生成总 JSON 与前端库 `src/data/classicFormulas.json`。
 ├── .github/
 │   └── workflows/
@@ -48,22 +48,23 @@
     │   ├── aiApiConfig.ts        # 【多模型 AI 接口本地配置管理】管理 Google Gemini、DeepSeek、硅基流动、通义千问及自定义 OpenAI 兼容网关配置，所有 API Key 严格保存在本地 `localStorage`，绝不上云、绝不写入导出备份。
     │   ├── formulaImport.ts      # 【自拟方与导入方剂解析工具】提供 UTF-8 / GB18030 自动解码、方剂图片前端 Canvas 等比高清压缩（最长边 1400px / JPEG 0.82）、药味剂量智能拆解、方剂格式化插入处方文本，以及多格式导入解析（JSON 单方/数组/包装对象、内嵌 `<!--MUYUAN_FORMULAS_JSON_START-->` 块、结构化多方 TXT、纯文本单方 TXT 与图片去重）。
     │   ├── storageEngine.ts      # 【Moodiary 风格大容量本地存储引擎】基于 IndexedDB (`muyuan_ehr_db_v2`，`DB_VERSION = 2`) 持久化患者、医案、自拟/导入方剂（`custom_formulas` 表，安全平滑升级不清空旧数据）、图片与删除墓碑，自动无损迁移旧版 LocalStorage（含 `muyuan_custom_formulas_v1`），内置最多 15 份本机“时光机快照”（含方剂与方剂图片统计）防误删回滚。
-    │   ├── cloudSync.ts          # 【多协议云端加密同步引擎】内置 WebDAV（坚果云/Alist/Nextcloud/NAS）与 S3/MinIO/R2/OSS（纯 WebCrypto AWS SigV4 签名），支持 AES-256-GCM + PBKDF2 端到端信封加密、基于时间戳的 LWW 双向增量合并（患者、医案与自拟/导入方剂同步，含 `formula:<id>` 删除墓碑防幽灵复活），并完整尊重“上传/备份方剂”与“拉取/导入方剂”双独立开关（取消导入开关时完整保护本机现有方剂）；安卓 APK 优先调用原生 OkHttp `WebDavHttp` 插件完美执行 `PROPFIND`/`MKCOL`/`PUT`/`GET`，并在纯 `CapacitorHttp`（`HttpURLConnection`）环境自动降级为 `GET`/`OPTIONS` 探针与自动补全坚果云 `/dav` 及中文目录 URI 编码。
+    │   ├── cloudSync.ts          # 【多协议云端加密同步引擎】内置 WebDAV（坚果云/Alist/Nextcloud/NAS）与 S3/MinIO/R2/OSS（纯 WebCrypto AWS SigV4 签名），支持 AES-256-GCM + PBKDF2 端到端信封加密、基于时间戳的 LWW 双向增量合并（患者、医案与自拟/导入方剂同步，含 `formula:<id>` 删除墓碑防幽灵复活）、全过程 `onProgress` 实时阶段与进度回调，并完整尊重“上传/备份方剂”与“拉取/导入方剂”双独立开关（取消导入开关时完整保护本机现有方剂）；安卓 APK 优先调用原生 OkHttp `WebDavHttp` 插件完美执行 `PROPFIND`/`MKCOL`/`PUT`/`GET`，并在纯 `CapacitorHttp`（`HttpURLConnection`）环境自动降级为 `GET`/`OPTIONS` 探针与自动补全坚果云 `/dav` 及中文目录 URI 编码。
     │   └── exportImport.ts       # 【全格式含图导入导出引擎】封装 JSON、DOC、DOCX、XLSX、CSV、Markdown (.md)、TXT、HTML 八大格式双向解析与生成；全程同步导出/还原患者、医案、舌苔/检查单图片及**自拟/导入方剂与方剂图片**（TXT 兼容新旧标记及纯文本兜底、CSV 使用 `###MUYUAN_CUSTOM_FORMULAS###` 独立分区、XLSX 使用 5 个工作表并对图片 Base64 按 30,000 字符分片、DOCX 生成 `[自拟方剂]` 段落与 `ImageRun` 图片）；在安卓 APK 中自动调用 `@capacitor/filesystem` 写入手机 `Documents/沐源医话/` 并联动 `@capacitor/share` 调起原生系统分享。
     └── components/               # 【业务组件库】
         ├── Navbar.tsx            # 【顶部桌面导航栏】展示品牌 Logo 图片、“沐源医话”名称与自动版本号徽章、在案患者统计、AI 助手、方剂库、导入导出、云同步直达入口与“说明书”按钮（手机端精简保持一行完整显示）。
         ├── MobileBottomNav.tsx   # 【移动端底部常驻导航栏】专为手机触屏与单手拇指操作设计，采用五等分底部对齐网格，“开方看诊”圆形按钮上移浮出且文字齐平不截断，包含“检索档案”、“新建患者”、“开方看诊”、“经典方剂”、“多端备份”。
         ├── PatientSearch.tsx     # 【首页患者检索工作台】顶部融合中医数字诊室插画横幅，支持姓名、拼音首字母、手机号、标签秒级检索；下方采用仿微信通讯录简洁 UI，仅展示患者头像图片与姓名，点击直达完整医案。
         ├── ConsultationForm.tsx  # 【新版看诊与方剂录入表单】支持表单内随手新增患者不丢草稿；采用精简结构——“诊疗记录”（图片导入在上、文字输入在下）、“处方用药与医嘱”（顶部内置实时方剂搜索框并标示 `自拟/导入` 与图片数徽章、提供「导入方剂/自拟方」「图片存方」与「全部经方库」快捷入口）以及独立“患者备注栏”（记录遗漏事项、服药注意事项、忌口与复诊提醒），内置前端高清自动压缩、点击图片全屏放大预览、删除图片二次确认弹窗，并集成后端代理 AI 辨证参考。
-        ├── FormulaImportModal.tsx# 【方剂与自拟方导入弹窗】三标签交互界面：① `TXT / JSON 导入`（多选文件自动解码、粘贴文本实时解析预览）；② `图片 / 拍照存方`（多图上传、手机后置摄像头直拍、元信息录入与全屏灯箱预览）；③ `手动自拟方`（结构化录入方名/分类/来源/组成/主治/煎服法/禁忌与附图）；支持勾选“保存后同时插入当前处方栏”。
+        ├── ImportProgressBanner.tsx # 【统一导入状态与实时进度条组件】贯穿多格式备份导入、方剂导入与云端/快照恢复三大入口，实时呈现「开始导入 → 读取解析 → 正在导入 → 导入成功 / 导入失败」四阶段步骤条、动态百分比进度与详细数量/报错说明，并在导入期间防重复误触。
+        ├── FormulaImportModal.tsx# 【方剂与自拟方导入弹窗】三标签交互界面：① `TXT / JSON 导入`（多选文件自动解码、粘贴文本实时解析预览）；② `图片 / 拍照存方`（多图上传、手机后置摄像头直拍、元信息录入与全屏灯箱预览）；③ `手动自拟方`（结构化录入方名/分类/来源/组成/主治/煎服法/禁忌与附图）；内置实时导入进度状态条，支持勾选“保存后同时插入当前处方栏”。
         ├── ConfirmModal.tsx      # 【全局高危删除确认弹窗】替代原生 `window.confirm`（避免 iframe/APK 中被拦截），在删除患者、医案记录、自拟/导入方剂、诊疗图片、本机快照或清空日志时统一弹出优雅确认对话框。
         ├── NewPatientModal.tsx   # 【新建患者档案弹窗】收集患者姓名、性别、年龄、手机号、临床标签、药物过敏史与住址，自动写入本地建档日期并支持自定义保存按钮文案。
         ├── PatientHistoryModal.tsx # 【历史医案时间轴弹窗】按就诊时间倒序回溯历次看诊过程；卡片顶部统一样式展示就诊类型、时间与顺排编号（`V001`、`V002`…，悬停可查原始 ID），并与上方患者档案卡片按钮风格对齐；详情内与录入页保持一致（诊疗图片在上、文字在下，独立显示「患者备注」卡片）；支持修改、安全删除、图片灯箱放大、A4 打印与单患者八大格式含图导出（内设勾选框按需附带自拟/导入方剂与图片）。
         ├── FormulaLibraryModal.tsx # 【经典方剂参考库弹窗】内置全部 262 首清洗合并后的《伤寒论》《金匮要略》及临床名方，并实时合并展示用户导入/自拟方剂；支持「自拟/导入」专属筛选与实时数量统计、顶栏一键「导入方剂」、图片缩略图网格与点击全屏灯箱放大、仲景原文展开、使用禁忌、一键复制方剂以及仅针对自拟/导入方剂的安全删除确认。
         ├── AIAssistantModal.tsx  # 【智能中医助手对话弹窗】支持临床问答与方证讨论，调用后端 `/api/ai/chat` 代理并使用当前选中的本地模型配置，已针对手机端顶栏换行与触控进行适配。
         ├── AiSettingsModal.tsx   # 【多模型 AI 接口设置弹窗】支持添加、编辑、切换与删除多组 AI 模型配置（Gemini / DeepSeek / 硅基流动 / 通义千问 / 自定义 OpenAI 兼容网关），已针对移动端单列排版优化。
-        ├── BackupRestoreModal.tsx  # 【数据备份与多格式导入导出弹窗】支持一键导出与导入 JSON、DOC、DOCX、XLSX、CSV、Markdown (.md)、TXT 与 HTML 八大格式；导出区与导入区均内置独立复选框，可自由选择是否一并导出/导入「导入方剂/自拟方」与「图片存方」的 TXT/JSON/图片数据（取消勾选时自动保护本机现有方剂，纯方剂文件若未勾选会弹出明确提示）；导入文本/CSV 自动识别 UTF-8 / GB18030 编码并直接预解析显示摘要，显示手机 APK 实际保存目录并支持系统分享与直达云端同步中心。
-        ├── CloudSyncModal.tsx    # 【本地存储与云端加密同步中心】管理 WebDAV / S3 / MinIO / R2 配置（自带坚果云填写提醒及移动端自适应双行协议切换条，并实时显示当前安卓原生 OkHttp/WebDAV 通道状态）、端到端加密密码、立即双向同步/上传/拉取（内设「云端备份/上传方剂」与「云端同步/拉取导入方剂」双独立复选框）、本机时光机快照创建与回滚（同样内置快照备份/恢复是否包含自拟/导入方剂与图片的复选框，删除快照/清空日志带安全确认弹窗）及完整同步日志审计。
+        ├── BackupRestoreModal.tsx  # 【数据备份与多格式导入导出弹窗】支持一键导出与导入 JSON、DOC、DOCX、XLSX、CSV、Markdown (.md)、TXT 与 HTML 八大格式；内置实时导入进度条与四阶段状态反馈（开始导入、正在读取解码、正在解析、等待确认、正在写入、导入成功/失败）；导出区与导入区均内置独立复选框，可自由选择是否一并导出/导入「导入方剂/自拟方」与「图片存方」数据（取消勾选时自动保护本机现有方剂，纯方剂文件若未勾选会弹出明确提示）；导入文本/CSV 自动识别 UTF-8 / GB18030 编码并直接预解析显示摘要，显示手机 APK 实际保存目录并支持系统分享与直达云端同步中心。
+        ├── CloudSyncModal.tsx    # 【本地存储与云端加密同步中心】管理 WebDAV / S3 / MinIO / R2 配置（自带坚果云填写提醒及移动端自适应双行协议切换条，并实时显示当前安卓原生 OkHttp/WebDAV 通道状态）、端到端加密密码、立即双向同步/上传/拉取（内置实时进度与状态横幅，并设「云端备份/上传方剂」与「云端同步/拉取导入方剂」双独立复选框）、本机时光机快照创建与回滚（带进度条与方剂独立勾选框，删除快照/清空日志带安全确认弹窗）及完整同步日志审计。
         └── DeploymentGuideModal.tsx# 【三端软件使用说明书与多端部署指南弹窗】顶部嵌显品牌 Logo，分标签图文详解“软件操作说明书”、“Web 网页端”、“Windows 电脑端（x32/x64）”及“Android 安卓端”的安装、离线运行、原生导出、云同步与防丢备份步骤，并内置 HTML/PDF/MD 官方说明书直达下载。
 ```
 
@@ -239,6 +240,11 @@
 - **Alist 挂载网盘**：服务器地址填 `http://192.168.1.100:5244/dav/`，填入 Alist 账号与密码，路径填挂载目录（如 `/网盘/沐源医话/`）。
 - **群晖 / QNAP NAS**：开启 WebDAV Server 套件，地址填 `https://你的NAS域名:5006/` 或局域网地址。
 - **防止幽灵复活与误删**：系统内置毫秒级 LWW 时间戳 + Tombstone 墓碑记录，并自动维护 15 份本机时光机快照，误删可一键回滚。
+
+### 6. App / 网页更新后数据会丢失吗？
+- **Web 网页版 / PWA 桌面应用**：只要在**同一个域名**下更新上线，浏览器 `IndexedDB` (`muyuan_ehr_db_v2`) 与 `localStorage` 全部原封不动保留；系统数据库升级采用增量建表（`onupgradeneeded`），**正常刷新更新不会丢数据**（仅“清除网站数据”或更换新域名会看不到旧库）。
+- **Windows 电脑端**：用同一浏览器（或同一启动端口）打开新版文件，数据保留；若更换目录/端口或更换浏览器，升级前导出 JSON 备份再导入即可。
+- **Android 安卓端**：只要新旧 APK 使用**同一套固定正式签名**（`release.jks`）直接**覆盖安装**，安卓私有沙盒内的患者、医案、图片与自拟方 **100% 保留不丢失**；若**卸载重装**或新旧安装包签名不一致，安卓系统会清空原 App 数据目录，因此升级前建议先导出 JSON 备份或完成一次云同步。
 
 ---
 
@@ -590,6 +596,24 @@
   1. 在 `BackupRestoreModal.tsx`、`PatientHistoryModal.tsx`（单患者 8 格式导出菜单）、`CloudSyncModal.tsx`（Tab 1 云同步 & Tab 2 本地快照备份/回滚）全部接入独立的 **导出/备份复选框** 与 **导入/同步复选框**；
   2. 在 `App.tsx` 的 `handleRestoreData` 与 `handleApplySyncedDataset` 中采用“仅当传入 `Array.isArray(...)` 时才更新 `customFormulas`”策略——当用户取消勾选“方剂一起导入”时，传入 `undefined` 即可无损导入患者与医案且 **100% 原封不动保留本机已保存的方剂与图片**；
   3. 在 `cloudSync.ts` 中分别判定 `syncExportCustomFormulas` 与 `syncImportCustomFormulas`（并过滤对应的 `formula` 删除墓碑），避免在仅同步病历时误上传空方剂覆盖云端，或误清空本机方剂。
+
+### 坑 42：CSV 含换行多图、`[自拟方剂]` 正文、Excel 二次保存、`0` 岁儿童及 DOCX 备注拆分与其它格式不一致
+- **现象**：1) 导出的 CSV 中若某单元格内用换行分隔多张图片 Base64，仅第 1 张能还原，第 2 张起丢失 `data:image/` 前缀；2) CSV 诊疗记录里恰好出现 `[自拟方剂]` 或 `[患者档案]` 字样时，整份 CSV 会被提前拦截进纯文本 TXT 解析分支导致数据丢失；3) Excel 另存 CSV 时会把方剂分隔行改成带引号与尾逗号的 `"###MUYUAN_CUSTOM_FORMULAS###",,,,`，导致方剂区无法切分；4) 首行标题带分号 `;` 会干扰分隔符嗅探、列名模糊匹配会把 `建档日期` 当成 `日期`（给 0 就诊患者凭空捏造空医案）、`p.age || 40` 会把 `0` 岁婴幼儿悄悄改成 `40` 岁、`tags.join` 遇到缺省空标签字段可能报错；5) `DOCX` 导入未把处方段中的 `患者备注：` 拆分至独立 `advice` 字段，且旧版/GB18030 CSV 开头带 UTF-8 BOM `\uFEFF` 未清零。
+- **避坑解法**：
+  1. 在 `src/utils/exportImport.ts` 中修复 `extractCsvImages` 的换行切片正则为 `/\|\|\||(?:\r?\n)+(?=\s*data:image\/)/`（零宽前瞻保留后续每张图片的 `data:image/` 前缀）；
+  2. 统一在 `parseTextImport`、`decodeTextBuffer` 及表头规范化中剥离 UTF-8 BOM `\uFEFF`，并把 `tryParseCsvImport` 优先级提前至 `[患者档案]`/`[自拟方剂]` TXT 兜底分支之前（同时禁止 `.csv/.tsv` 落入 TXT 兜底）；
+  3. 改进 `detectCsvDelimiter`（引号外多行扫描）、`findHeaderIdx`（精确+部分匹配综合打分）、`colIdxAny`（排除 `*建档*/首诊*` 与 `*数量/*图片*` 误匹配）以及正则 `/^"?###MUYUAN_CUSTOM_FORMULAS###"?(?:[,;\t]*)(?:\r?\n|$)/m`（兼容 Excel 二次保存）；
+  4. 为全格式（CSV / XLSX / DOCX / TXT）导出导入统一改用 `age ?? 40` 与严格数值校验（完整保留 `0` 岁患儿），修复 `DOCX` 导入走 `splitPrescriptionAndAdvice` 拆分 `患者备注：`，使 **CSV、JSON、XLSX、MD、DOC、DOCX、TXT、HTML 八大格式导入解析效果 100% 完全一致**。
+
+### 坑 43：导入大体积带图备份或批量方剂时界面“静默无反馈”，用户误以为卡死并重复点击
+- **现象**：导入几十 MB 的 DOCX / XLSX / CSV 含图备份、云端拉取合并或批量方剂图片压缩时，若只在最后显示成功提示，过程中浏览器/手机端无百分比与阶段指示，用户容易重复点击触发多次解析或误关弹窗。
+- **避坑解法**：
+  1. 新增统一进度组件 `src/components/ImportProgressBanner.tsx`，在 `BackupRestoreModal.tsx`、`FormulaImportModal.tsx` 及 `CloudSyncModal.tsx`（含本地快照回滚）全面展示 **「开始导入 → 读取解析 → 正在导入 → 导入成功 / 导入失败」** 实时进度条、百分比数字与细粒度计数/失败原因说明；
+  2. 在 `src/utils/cloudSync.ts` 的 `executeCloudSync` 中增加 `onProgress` 阶段回调，并在本地文本/二进制解析与存储写入节点间加入轻量级微渲染让渡，确保页面在开始导入、解析中、写入中、成功或失败各阶段都能实时刷新进度且在导入期间禁用重复触发。
+
+### 坑 44：Linux/容器环境运行 `generate_pdf.cjs` 因缺少特定字体路径报错 `ENOENT`
+- **现象**：直接写死 `/usr/share/fonts/truetype/arphic-gbsn00lp/gbsn00lp.ttf` 时，在仅预装 `unifont.otf` 或 `NotoSansCJK` 的 Linux 容器中执行 `node scripts/generate_pdf.cjs` 会因找不到字体文件直接崩溃。
+- **避坑解法**：在 `scripts/generate_pdf.cjs` 中配置 `FONT_CANDIDATES` 字体候选列表，依次探测 `arphic`、`NotoSansCJK`、`wqy-zenhei` 以及广泛存在的 `/usr/share/fonts/opentype/unifont/unifont.otf`，并自动将生成的 PDF 同步复制至 `public/`，确保任意环境都能稳定产出不乱码的中文 PDF 操作手册。
 
 ---
 

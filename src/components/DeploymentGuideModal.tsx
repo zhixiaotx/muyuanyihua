@@ -103,7 +103,15 @@ export const DeploymentGuideModal: React.FC<DeploymentGuideModalProps> = ({ onCl
                 className="inline-flex items-center space-x-1 px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-900 text-xs rounded-lg border border-emerald-300 font-medium transition shadow-xs"
               >
                 <FileText className="w-3.5 h-3.5 text-emerald-700" />
-                <span>🌐 打开离线网页版 (.html)</span>
+                <span>打开网页版 (.html)</span>
+              </a>
+              <a
+                href="./沐源医话操作手册说明书.md"
+                download="沐源医话操作手册说明书.md"
+                className="inline-flex items-center space-x-1 px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-900 text-xs rounded-lg border border-emerald-300 font-medium transition shadow-xs"
+              >
+                <FileDown className="w-3.5 h-3.5 text-emerald-700" />
+                <span>下载 Markdown (.md)</span>
               </a>
               <a
                 href="./沐源医话操作手册说明书.pdf"
@@ -111,7 +119,7 @@ export const DeploymentGuideModal: React.FC<DeploymentGuideModalProps> = ({ onCl
                 className="inline-flex items-center space-x-1 px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white text-xs rounded-lg font-medium transition shadow-xs"
               >
                 <FileDown className="w-3.5 h-3.5" />
-                <span>📑 下载官方 PDF 说明书 (.pdf)</span>
+                <span>下载 PDF 说明书 (.pdf)</span>
               </a>
             </div>
           </div>

@@ -1098,14 +1098,40 @@ export const executeCloudSync = async (options: {
   visits: VisitRecord[];
   customFormulas?: FormulaTemplate[];
   tombstones: TombstoneRecord[];
+  onProgress?: (progress: {
+    phase: 'starting' | 'reading' | 'parsing' | 'importing';
+    progress: number;
+    title: string;
+    detail?: string;
+  }) => void;
 }): Promise<SyncExecutionResult> => {
-  const { config, mode, patients, visits, tombstones } = options;
+  const { config, mode, patients, visits, tombstones, onProgress } = options;
   const customFormulas = (options.customFormulas || []).map((f, idx) =>
     normalizeFormulaTemplate(f, idx)
   );
   const provider = config.provider;
 
+  const report = (
+    phase: 'starting' | 'reading' | 'parsing' | 'importing',
+    progress: number,
+    title: string,
+    detail?: string
+  ) => {
+    onProgress?.({ phase, progress, title, detail });
+  };
+
   try {
+    report(
+      'starting',
+      10,
+      mode === 'pull'
+        ? '开始从云端导入恢复数据...'
+        : mode === 'push'
+          ? '开始打包并上传至云端...'
+          : '开始云端双向同步...',
+      `通道：${provider === 'webdav' ? 'WebDAV' : 'S3 / MinIO'}`
+    );
+
     if (config.e2eeEnabled && (!config.e2eePassphrase || config.e2eePassphrase.length < 4)) {
       throw new Error('已开启端到端加密，请先设置至少 4 位的加密密钥');
     }
@@ -1150,12 +1176,15 @@ export const executeCloudSync = async (options: {
     let details = '';
 
     if (mode === 'push') {
+      report('reading', 28, '正在创建本机保护快照...', '上传前自动保留一份本机快照防意外');
       await createLocalSnapshot('云端覆盖上传前备份', patients, visits, tombstones, customFormulas);
       const exportFormulas = includeExportFormulas ? customFormulas : [];
       const exportTombstones = includeExportFormulas
         ? tombstones
         : tombstones.filter((t) => t.entityType !== 'formula');
+      report('parsing', 58, '正在序列化与加密数据包...', `共 ${patients.length} 位患者、${visits.length} 条医案、${exportFormulas.length} 首方剂`);
       const outText = await serializeBundle(patients, visits, exportFormulas, exportTombstones);
+      report('importing', 82, '正在上传覆盖云端备份...', `正在写入 ${provider === 'webdav' ? 'WebDAV 目录' : 'S3 存储桶'}`);
       await pushRemote(outText);
       uploadedRemote = true;
       message = includeExportFormulas
@@ -1163,10 +1192,12 @@ export const executeCloudSync = async (options: {
         : `已将本地 ${patients.length} 位患者、${visits.length} 条医案上传覆盖云端（未勾选备份自拟/导入方剂）`;
       details = config.e2eeEnabled ? '已使用 AES-256-GCM 端到端加密传输' : 'JSON 明文同步包';
     } else if (mode === 'pull') {
+      report('reading', 32, '正在连接云端并下载备份档案...', '正在读取远端文件与验证端到端加密口令');
       const remote = await pullRemote();
       if (!remote) {
         throw new Error('云端暂未找到任何同步备份文件，请先在原设备点击一次上传或双向同步');
       }
+      report('parsing', 68, '云端档案解码成功，正在准备导入...', `远端含 ${remote.patients.length} 位患者、${remote.visits.length} 条医案`);
       await createLocalSnapshot('云端覆盖恢复前备份', patients, visits, tombstones, customFormulas);
       finalPatients = remote.patients;
       finalVisits = remote.visits;
@@ -1180,6 +1211,7 @@ export const executeCloudSync = async (options: {
           ...tombstones.filter((t) => t.entityType === 'formula'),
         ];
       }
+      report('importing', 90, '正在写入本机数据库...', '即将完成拉取覆盖与界面刷新');
       changedLocal = true;
       message = includeImportFormulas
         ? `已从云端拉取恢复 ${remote.patients.length} 位患者、${remote.visits.length} 条医案与 ${finalFormulas.length} 首方剂`
@@ -1187,13 +1219,16 @@ export const executeCloudSync = async (options: {
       details = `云端来源设备: ${remote.deviceId}`;
     } else {
       // Bidirectional smart merge (Moodiary core behavior)
+      report('reading', 28, '正在连接并拉取云端档案...', '正在检查云端最新版本与加密校验');
       const remote = await pullRemote();
       if (!remote) {
         const exportFormulas = includeExportFormulas ? customFormulas : [];
         const exportTombstones = includeExportFormulas
           ? tombstones
           : tombstones.filter((t) => t.entityType !== 'formula');
+        report('parsing', 60, '云端尚无历史档案，正在准备首次上传包...', '正在整理本地患者、医案与方剂');
         const outText = await serializeBundle(patients, visits, exportFormulas, exportTombstones);
+        report('importing', 85, '正在上传初始化同步档案...', `正在写入 ${provider === 'webdav' ? 'WebDAV' : 'S3'}`);
         await pushRemote(outText);
         uploadedRemote = true;
         message = includeExportFormulas
@@ -1201,6 +1236,7 @@ export const executeCloudSync = async (options: {
           : `云端初始化同步完成（已上传 ${patients.length} 位患者、${visits.length} 条医案，未勾选上传方剂）`;
         details = '首次在云端建立同步档案';
       } else {
+        report('parsing', 58, '正在对比合并多端数据与墓碑记录...', `云端 ${remote.patients.length} 位患者 · 本机 ${patients.length} 位患者`);
         const remoteFormulasList = (remote.customFormulas || []).map((f, idx) =>
           normalizeFormulaTemplate(f, idx)
         );
@@ -1270,6 +1306,7 @@ export const executeCloudSync = async (options: {
         const effectiveNeedsUpload = remoteFp !== uploadFp;
 
         if (effectiveChangedLocal) {
+          report('importing', 76, '正在写入并合并本地最新数据...', '同步前已自动创建本机时光机快照');
           await createLocalSnapshot(
             '云端双向合并前自动快照',
             patients,
@@ -1286,6 +1323,7 @@ export const executeCloudSync = async (options: {
         changedLocal = effectiveChangedLocal;
 
         if (effectiveNeedsUpload) {
+          report('importing', 88, '正在回写合并后的数据至云端...', '同步最新变更确保多端一致');
           const outText = await serializeBundle(
             finalPatients,
             finalVisits,

@@ -2,12 +2,12 @@ import { FormulaTemplate, Herb } from '../types';
 
 export const decodeTextBuffer = (buffer: ArrayBuffer): string => {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer).replace(/^\uFEFF/, '');
   } catch {
     try {
-      return new TextDecoder('gb18030').decode(buffer);
+      return new TextDecoder('gb18030').decode(buffer).replace(/^\uFEFF/, '');
     } catch {
-      return new TextDecoder('utf-8').decode(buffer);
+      return new TextDecoder('utf-8').decode(buffer).replace(/^\uFEFF/, '');
     }
   }
 };

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FormulaTemplate, Patient, VisitRecord } from '../types';
 import {
   X,
@@ -35,6 +35,11 @@ import {
 } from '../utils/exportImport';
 import { countFormulaImages } from '../utils/formulaImport';
 import { ConfirmModal } from './ConfirmModal';
+import {
+  IDLE_IMPORT_STATUS,
+  ImportProgressBanner,
+  ImportStatusState,
+} from './ImportProgressBanner';
 
 interface BackupRestoreModalProps {
   patients: Patient[];
@@ -70,6 +75,23 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const [pendingImportResult, setPendingImportResult] = useState<ParsedImportResult | null>(null);
   const [includeCustomFormulasExport, setIncludeCustomFormulasExport] = useState(true);
   const [includeCustomFormulasImport, setIncludeCustomFormulasImport] = useState(true);
+  const [importStatus, setImportStatus] = useState<ImportStatusState>(IDLE_IMPORT_STATUS);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const yieldToUi = () => new Promise<void>((resolve) => window.setTimeout(resolve, 40));
+  const isImporting =
+    importStatus.phase === 'starting' ||
+    importStatus.phase === 'reading' ||
+    importStatus.phase === 'parsing' ||
+    importStatus.phase === 'importing';
 
   const visitImagesCount = visits.reduce((sum, v) => sum + (v.images?.length || 0), 0);
   const customFormulaImagesCount = countFormulaImages(customFormulas);
@@ -153,7 +175,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     }
   };
 
-  const executeImportResult = (result: ParsedImportResult) => {
+  const executeImportResult = async (result: ParsedImportResult) => {
     const rawIncomingFormulas = result.customFormulas || [];
     const incomingFormulas = includeCustomFormulasImport ? rawIncomingFormulas : [];
     const isFormulaOnlyFile =
@@ -162,62 +184,95 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       rawIncomingFormulas.length > 0;
 
     if (isFormulaOnlyFile && !includeCustomFormulasImport) {
-      setErrorMsg(
-        '当前文件仅包含自拟/导入方剂，请勾选“方剂导入与自拟方导入的 TXT / JSON 或图片文件也一起导入”后再执行导入。'
-      );
+      const msg =
+        '当前文件仅包含自拟/导入方剂，请勾选“方剂导入与自拟方导入的 TXT / JSON 或图片文件也一起导入”后再执行导入。';
+      setErrorMsg(msg);
+      setImportStatus({
+        phase: 'error',
+        progress: 0,
+        title: '导入已中止（未启用方剂导入选项）',
+        detail: msg,
+      });
       return;
     }
 
-    if (importMode === 'replace' && result.mode === 'structured' && !isFormulaOnlyFile) {
-      onRestoreData(
-        result.patients,
-        result.visits,
-        includeCustomFormulasImport ? incomingFormulas : undefined
-      );
-    } else {
-      // Merge without duplicating identical IDs
-      const existingPatientIds = new Set(patients.map((p) => p.id));
-      const newPatients = result.patients.filter((p) => !existingPatientIds.has(p.id));
-      const updatedPatients = patients.map((p) => {
-        const incoming = result.patients.find((np) => np.id === p.id);
-        return incoming || p;
-      });
+    setErrorMsg('');
+    setSuccessMsg('');
+    setImportStatus({
+      phase: 'importing',
+      progress: 86,
+      title: '正在写入医案与方剂数据...',
+      detail: `正在创建自动安全快照并${importMode === 'replace' ? '覆盖替换' : '合并追加'} ${result.patients.length} 位患者、${result.visits.length} 条医案...`,
+    });
+    await yieldToUi();
 
-      const existingVisitIds = new Set(visits.map((v) => v.id));
-      const newVisits = result.visits.filter((v) => !existingVisitIds.has(v.id));
-      const updatedVisits = visits.map((v) => {
-        const incoming = result.visits.find((nv) => nv.id === v.id);
-        return incoming || v;
-      });
-
-      let mergedFormulasArg: FormulaTemplate[] | undefined = undefined;
-      if (includeCustomFormulasImport) {
-        const existingFormulaIds = new Set(customFormulas.map((f) => f.id));
-        const newFormulas = incomingFormulas.filter((f) => !existingFormulaIds.has(f.id));
-        const updatedFormulas = customFormulas.map((f) => {
-          const incoming = incomingFormulas.find((nf) => nf.id === f.id);
-          return incoming || f;
+    try {
+      if (importMode === 'replace' && result.mode === 'structured' && !isFormulaOnlyFile) {
+        onRestoreData(
+          result.patients,
+          result.visits,
+          includeCustomFormulasImport ? incomingFormulas : undefined
+        );
+      } else {
+        // Merge without duplicating identical IDs
+        const existingPatientIds = new Set(patients.map((p) => p.id));
+        const newPatients = result.patients.filter((p) => !existingPatientIds.has(p.id));
+        const updatedPatients = patients.map((p) => {
+          const incoming = result.patients.find((np) => np.id === p.id);
+          return incoming || p;
         });
-        mergedFormulasArg = [...newFormulas, ...updatedFormulas];
+
+        const existingVisitIds = new Set(visits.map((v) => v.id));
+        const newVisits = result.visits.filter((v) => !existingVisitIds.has(v.id));
+        const updatedVisits = visits.map((v) => {
+          const incoming = result.visits.find((nv) => nv.id === v.id);
+          return incoming || v;
+        });
+
+        let mergedFormulasArg: FormulaTemplate[] | undefined = undefined;
+        if (includeCustomFormulasImport) {
+          const existingFormulaIds = new Set(customFormulas.map((f) => f.id));
+          const newFormulas = incomingFormulas.filter((f) => !existingFormulaIds.has(f.id));
+          const updatedFormulas = customFormulas.map((f) => {
+            const incoming = incomingFormulas.find((nf) => nf.id === f.id);
+            return incoming || f;
+          });
+          mergedFormulasArg = [...newFormulas, ...updatedFormulas];
+        }
+
+        onRestoreData(
+          [...newPatients, ...updatedPatients],
+          [...newVisits, ...updatedVisits],
+          mergedFormulasArg
+        );
       }
 
-      onRestoreData(
-        [...newPatients, ...updatedPatients],
-        [...newVisits, ...updatedVisits],
-        mergedFormulasArg
-      );
-    }
+      const effectiveImageCount = includeCustomFormulasImport
+        ? result.imageCount
+        : Math.max(0, result.imageCount - countFormulaImages(rawIncomingFormulas));
 
-    const effectiveImageCount = includeCustomFormulasImport
-      ? result.imageCount
-      : Math.max(0, result.imageCount - countFormulaImages(rawIncomingFormulas));
-
-    setSuccessMsg(
-      includeCustomFormulasImport
+      const doneMsg = includeCustomFormulasImport
         ? `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案、${incomingFormulas.length} 首自拟/导入方剂及 ${effectiveImageCount} 张图片！`
-        : `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案及 ${effectiveImageCount} 张图片（已跳过方剂导入，保留现有方剂）！`
-    );
-    setTimeout(() => onClose(), 1600);
+        : `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案及 ${effectiveImageCount} 张图片（已跳过方剂导入，保留现有方剂）！`;
+
+      setImportStatus({
+        phase: 'success',
+        progress: 100,
+        title: `导入成功（${result.sourceFormat}）`,
+        detail: doneMsg,
+      });
+      setPendingBinaryResult(null);
+      closeTimerRef.current = window.setTimeout(() => onClose(), 1900);
+    } catch (err) {
+      console.error(err);
+      const errDetail = err instanceof Error ? err.message : '写入本地存储时发生异常。';
+      setImportStatus({
+        phase: 'error',
+        progress: 0,
+        title: '导入失败',
+        detail: errDetail,
+      });
+    }
   };
 
   const applyImportResult = (result: ParsedImportResult) => {
@@ -228,16 +283,35 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       rawIncomingFormulas.length > 0 &&
       !includeCustomFormulasImport
     ) {
-      setErrorMsg(
-        '当前文件仅包含自拟/导入方剂，请先勾选下方“方剂导入与自拟方导入的 TXT / JSON 或图片文件也一起导入”。'
-      );
+      const msg =
+        '当前文件仅包含自拟/导入方剂，请先勾选下方“方剂导入与自拟方导入的 TXT / JSON 或图片文件也一起导入”。';
+      setErrorMsg(msg);
+      setImportStatus({
+        phase: 'error',
+        progress: 0,
+        title: '导入失败（需要勾选导入方剂）',
+        detail: msg,
+      });
       return;
     }
+    setImportStatus({
+      phase: 'ready',
+      progress: 78,
+      title: `解析完成，等待确认导入（${result.sourceFormat}）`,
+      detail: `已解析出 ${result.patients.length} 位患者、${result.visits.length} 条医案、${includeCustomFormulasImport ? rawIncomingFormulas.length : 0} 首方剂。`,
+    });
     setPendingImportResult(result);
   };
 
-  const handleImport = () => {
+  const handleImport = async () => {
+    if (isImporting) return;
     setErrorMsg('');
+    setSuccessMsg('');
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+
     if (pendingBinaryResult) {
       applyImportResult(pendingBinaryResult);
       return;
@@ -245,65 +319,171 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
 
     const text = importText.trim();
     if (!text) {
-      setErrorMsg('请先选择文件或粘贴需要导入的数据内容。');
+      const msg = '请先选择文件或粘贴需要导入的数据内容。';
+      setErrorMsg(msg);
+      setImportStatus({
+        phase: 'error',
+        progress: 0,
+        title: '无法开始导入',
+        detail: msg,
+      });
       return;
     }
 
     try {
+      setImportStatus({
+        phase: 'starting',
+        progress: 15,
+        title: '开始导入粘贴内容...',
+        detail: '正在识别数据格式与分隔结构',
+      });
+      await yieldToUi();
+
+      setImportStatus({
+        phase: 'parsing',
+        progress: 55,
+        title: '正在解析医案、方剂与图片数据...',
+        detail: `正在处理 ${text.length.toLocaleString()} 字符内容`,
+      });
+      await yieldToUi();
+
       const result = parseTextImport(text, selectedFileName);
       applyImportResult(result);
     } catch (err) {
       console.error(err);
-      setErrorMsg('解析导入内容失败，请检查文件是否损坏或格式是否正确。');
+      const msg = '解析导入内容失败，请检查文件是否损坏或格式是否正确。';
+      setErrorMsg(msg);
+      setImportStatus({
+        phase: 'error',
+        progress: 0,
+        title: '导入失败：文本格式解析异常',
+        detail: msg,
+      });
     }
   };
 
   const decodeTextBuffer = (buffer: ArrayBuffer): string => {
     try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+      return new TextDecoder('utf-8', { fatal: true }).decode(buffer).replace(/^\uFEFF/, '');
     } catch {
       try {
-        return new TextDecoder('gb18030').decode(buffer);
+        return new TextDecoder('gb18030').decode(buffer).replace(/^\uFEFF/, '');
       } catch {
-        return new TextDecoder('utf-8').decode(buffer);
+        return new TextDecoder('utf-8').decode(buffer).replace(/^\uFEFF/, '');
       }
     }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMsg('');
+    setSuccessMsg('');
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = '';
     setSelectedFileName(file.name);
     const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const fileSizeKb = Math.max(1, Math.round(file.size / 1024));
+
+    setImportStatus({
+      phase: 'starting',
+      progress: 12,
+      title: `开始读取文件：${file.name}`,
+      detail: `文件大小约 ${fileSizeKb.toLocaleString()} KB，正在准备解析...`,
+    });
+    await yieldToUi();
 
     if (ext === 'xlsx' || ext === 'xls' || ext === 'docx') {
       try {
+        setImportStatus({
+          phase: 'reading',
+          progress: 38,
+          title: `正在读取并解压 ${ext.toUpperCase()} 文档...`,
+          detail: `正在提取工作表/段落及内嵌图片数据`,
+        });
+        await yieldToUi();
+
         const parsed = await parseBinaryFileImport(file);
+
+        setImportStatus({
+          phase: 'parsing',
+          progress: 70,
+          title: `正在校验解析结果（${parsed.sourceFormat}）...`,
+          detail: `共识别 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案、${parsed.imageCount} 张图片`,
+        });
+        await yieldToUi();
+
         setPendingBinaryResult(parsed);
         setImportText(
           `[已读取文件: ${file.name}]\n解析出 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案、${parsed.customFormulas?.length || 0} 首方剂、${parsed.imageCount} 张随附图片。请点击下方按钮确认导入。`
         );
+        setImportStatus({
+          phase: 'ready',
+          progress: 78,
+          title: `文件解析成功：${file.name}（${parsed.sourceFormat}）`,
+          detail: `已准备就绪：${parsed.patients.length} 位患者 · ${parsed.visits.length} 条医案 · ${parsed.customFormulas?.length || 0} 首方剂 · ${parsed.imageCount} 张图片，请点击下方确认导入。`,
+        });
       } catch (err) {
         console.error(err);
-        setErrorMsg(`读取 ${ext.toUpperCase()} 文件失败，请确认文件未加密或未损坏。`);
+        const msg = `读取 ${ext.toUpperCase()} 文件失败，请确认文件未加密或未损坏。`;
+        setPendingBinaryResult(null);
+        setErrorMsg(msg);
+        setImportStatus({
+          phase: 'error',
+          progress: 0,
+          title: `导入失败：无法解析 ${ext.toUpperCase()} 文件`,
+          detail: msg,
+        });
       }
       return;
     }
 
     try {
+      setImportStatus({
+        phase: 'reading',
+        progress: 36,
+        title: `正在读取并识别文件编码：${file.name}`,
+        detail: '支持 UTF-8 / UTF-8 BOM / GB18030 中文编码自动识别',
+      });
+      await yieldToUi();
+
       const buffer = await file.arrayBuffer();
       const content = decodeTextBuffer(buffer);
+
+      setImportStatus({
+        phase: 'parsing',
+        progress: 68,
+        title: `正在解析 ${ext ? ext.toUpperCase() : '文本'} 数据结构...`,
+        detail: '正在提取患者档案、就诊记录、方剂与 Base64 附图',
+      });
+      await yieldToUi();
+
       const parsed = parseTextImport(content, file.name);
       setPendingBinaryResult(parsed);
       setImportText(
         `[已读取文件: ${file.name}（${parsed.sourceFormat}）]\n解析出 ${parsed.patients.length} 位患者、${parsed.visits.length} 条医案、${parsed.customFormulas?.length || 0} 首方剂、${parsed.imageCount} 张随附图片。请点击下方按钮确认导入。`
       );
+      setImportStatus({
+        phase: 'ready',
+        progress: 78,
+        title: `文件解析成功：${file.name}（${parsed.sourceFormat}）`,
+        detail: `已准备就绪：${parsed.patients.length} 位患者 · ${parsed.visits.length} 条医案 · ${parsed.customFormulas?.length || 0} 首方剂 · ${parsed.imageCount} 张图片，请点击下方确认导入。`,
+      });
     } catch (err) {
       console.error(err);
+      const msg = `读取 ${ext ? ext.toUpperCase() : '文本'} 文件失败，请确认编码或文件是否损坏。`;
       setPendingBinaryResult(null);
-      setErrorMsg(`读取 ${ext ? ext.toUpperCase() : '文本'} 文件失败，请确认编码或文件是否损坏。`);
+      setErrorMsg(msg);
+      setImportStatus({
+        phase: 'error',
+        progress: 0,
+        title: '导入失败：文件读取或解析异常',
+        detail: msg,
+      });
     }
   };
 
@@ -323,6 +503,8 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
 
         {/* Content */}
         <div className="p-4 sm:p-6 space-y-5 overflow-y-auto flex-1">
+          <ImportProgressBanner status={importStatus} />
+
           {successMsg && (
             <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-xs sm:text-sm font-medium flex items-center space-x-2">
               <Check className="w-5 h-5 text-emerald-600 shrink-0" />
@@ -330,7 +512,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
             </div>
           )}
 
-          {errorMsg && (
+          {errorMsg && importStatus.phase !== 'error' && (
             <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-xs sm:text-sm font-medium">
               {errorMsg}
             </div>
@@ -566,26 +748,30 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
             <input
               type="file"
               accept=".json,.txt,.md,.doc,.docx,.xlsx,.xls,.csv,.tsv,.html,.htm,text/plain,text/csv,text/comma-separated-values,application/vnd.ms-excel,application/json"
+              disabled={isImporting}
               onChange={handleFileUpload}
-              className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 cursor-pointer"
+              className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 disabled:opacity-50 cursor-pointer"
             />
             <textarea
               value={importText}
               onChange={(e) => {
                 setPendingBinaryResult(null);
                 setSelectedFileName('');
+                setImportStatus(IDLE_IMPORT_STATUS);
                 setImportText(e.target.value);
               }}
               placeholder="或在此粘贴 JSON / TXT / Markdown / CSV / HTML 医案文本内容..."
               className="w-full h-24 bg-white border border-slate-300 rounded-xl p-2.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
+            <ImportProgressBanner status={importStatus} showSteps={false} />
             <button
+              type="button"
               onClick={handleImport}
-              disabled={!importText.trim() && !pendingBinaryResult}
+              disabled={isImporting || (!importText.trim() && !pendingBinaryResult)}
               className="w-full bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-2 shadow-sm"
             >
               <Upload className="w-4 h-4" />
-              <span>解析并导入医案与图片数据</span>
+              <span>{isImporting ? '正在导入数据...' : '解析并导入医案与图片数据'}</span>
             </button>
           </div>
         </div>
@@ -625,12 +811,23 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
         }
         confirmText="确认导入"
         variant={importMode === 'replace' ? 'danger' : 'primary'}
-        onCancel={() => setPendingImportResult(null)}
+        onCancel={() => {
+          setPendingImportResult(null);
+          setImportStatus((prev) =>
+            prev.phase === 'ready'
+              ? {
+                  phase: 'idle',
+                  progress: 0,
+                  title: '',
+                }
+              : prev
+          );
+        }}
         onConfirm={() => {
           if (pendingImportResult) {
             const target = pendingImportResult;
             setPendingImportResult(null);
-            executeImportResult(target);
+            void executeImportResult(target);
           }
         }}
       />
