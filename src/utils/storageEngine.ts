@@ -61,6 +61,8 @@ export const getDefaultSyncConfig = (): CloudSyncConfig => {
     provider: 'webdav',
     autoSyncOnLaunch: false,
     autoSyncOnSave: false,
+    syncExportCustomFormulas: true,
+    syncImportCustomFormulas: true,
     e2eeEnabled: false,
     e2eePassphrase: '',
     webdav: {

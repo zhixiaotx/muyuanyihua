@@ -42,6 +42,7 @@ import {
   StorageStats,
 } from '../utils/storageEngine';
 import { executeCloudSync, testCloudConnection } from '../utils/cloudSync';
+import { countFormulaImages } from '../utils/formulaImport';
 import { ConfirmModal } from './ConfirmModal';
 
 interface CloudSyncModalProps {
@@ -108,8 +109,15 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   const [pendingRestoreSnapshot, setPendingRestoreSnapshot] = useState<LocalSnapshot | null>(null);
   const [pendingSyncConfirmMode, setPendingSyncConfirmMode] = useState<'push' | 'pull' | null>(null);
   const [pendingClearLogs, setPendingClearLogs] = useState(false);
+  const [includeFormulasInSnapshotBackup, setIncludeFormulasInSnapshotBackup] = useState(true);
+  const [includeFormulasInSnapshotRestore, setIncludeFormulasInSnapshotRestore] = useState(true);
+
+  const customFormulaImagesCount = countFormulaImages(customFormulas);
+  const syncExportFormulasEnabled = draftConfig.syncExportCustomFormulas !== false;
+  const syncImportFormulasEnabled = draftConfig.syncImportCustomFormulas !== false;
 
   const isNativeApk = Capacitor.isNativePlatform();
+  const hasNativeWebDav = isNativeApk && Capacitor.isPluginAvailable('WebDavHttp');
 
   const refreshDiagnostics = useCallback(async () => {
     const [stats, snapList, logs] = await Promise.all([
@@ -204,11 +212,11 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
 
   const handleCreateManualSnapshot = async () => {
     const snap = await createLocalSnapshot(
-      '手动创建本机安全快照',
+      includeFormulasInSnapshotBackup ? '手动创建本机安全快照' : '手动创建本机快照（仅患者与医案）',
       patients,
       visits,
       tombstones,
-      customFormulas
+      includeFormulasInSnapshotBackup ? customFormulas : []
     );
     if (snap) {
       setFeedback({
@@ -224,16 +232,20 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
     try {
       const parsed = JSON.parse(snap.payloadJson);
       if (Array.isArray(parsed.patients) && Array.isArray(parsed.visits)) {
+        const shouldRestoreFormulas =
+          includeFormulasInSnapshotRestore && Array.isArray(parsed.customFormulas);
         onApplySyncedDataset(
           parsed.patients,
           parsed.visits,
           Array.isArray(parsed.tombstones) ? parsed.tombstones : [],
-          Array.isArray(parsed.customFormulas) ? parsed.customFormulas : undefined
+          shouldRestoreFormulas ? parsed.customFormulas : undefined
         );
         setFeedback({
           type: 'success',
           title: '快照回滚成功',
-          detail: `已恢复至 ${formatTimestamp(snap.createdAt)} 的全部医案、方剂与图片。`,
+          detail: shouldRestoreFormulas
+            ? `已恢复至 ${formatTimestamp(snap.createdAt)} 的全部医案、方剂与图片。`
+            : `已恢复至 ${formatTimestamp(snap.createdAt)} 的患者与医案（未勾选导入方剂，保留本机现有方剂）。`,
         });
         await refreshDiagnostics();
       }
@@ -370,7 +382,11 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                     </div>
                   </div>
                   <div className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                    {isNativeApk ? '安卓 APK 原生零跨域通道' : 'Web 标准安全请求模式'}
+                    {hasNativeWebDav
+                      ? '安卓原生 WebDAV/OkHttp 零跨域通道'
+                      : isNativeApk
+                        ? '安卓 APK 原生零跨域通道'
+                        : 'Web 标准安全请求模式'}
                   </div>
                 </div>
 
@@ -412,17 +428,59 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                     <span>仅拉取覆盖本机</span>
                   </button>
                 </div>
+
+                {/* Custom / Imported Formulas Sync Checkboxes */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  <label className="flex items-start space-x-2 bg-white border border-slate-200 hover:border-emerald-400 rounded-xl px-3 py-2 cursor-pointer transition">
+                    <input
+                      type="checkbox"
+                      checked={syncExportFormulasEnabled}
+                      onChange={(e) => {
+                        const next = { ...draftConfig, syncExportCustomFormulas: e.target.checked };
+                        void persistDraft(next);
+                      }}
+                      className="w-4 h-4 mt-0.5 accent-emerald-700 rounded shrink-0"
+                    />
+                    <span className="text-xs text-slate-700 leading-snug">
+                      <strong className="text-slate-900">
+                        云端备份/上传时，方剂导入与自拟方导入的 TXT / JSON 或图片也一起备份
+                      </strong>
+                      <span className="block text-[11px] text-slate-500 mt-0.5">
+                        含「导入方剂/自拟方」与「图片存方」（当前 {customFormulas.length} 首 / {customFormulaImagesCount} 图）
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex items-start space-x-2 bg-white border border-slate-200 hover:border-emerald-400 rounded-xl px-3 py-2 cursor-pointer transition">
+                    <input
+                      type="checkbox"
+                      checked={syncImportFormulasEnabled}
+                      onChange={(e) => {
+                        const next = { ...draftConfig, syncImportCustomFormulas: e.target.checked };
+                        void persistDraft(next);
+                      }}
+                      className="w-4 h-4 mt-0.5 accent-emerald-700 rounded shrink-0"
+                    />
+                    <span className="text-xs text-slate-700 leading-snug">
+                      <strong className="text-slate-900">
+                        云端同步/拉取导入时，方剂导入与自拟方导入的 TXT / JSON 或图片也一起导入
+                      </strong>
+                      <span className="block text-[11px] text-slate-500 mt-0.5">
+                        取消勾选则仅同步患者与医案，完整保留本机现有自拟/导入方剂
+                      </span>
+                    </span>
+                  </label>
+                </div>
               </div>
 
               {/* Protocol Switcher */}
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                   <span className="text-sm font-bold text-slate-800">选择云端存储协议</span>
-                  <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+                  <div className="grid grid-cols-1 xs:grid-cols-2 sm:inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200 gap-1 w-full sm:w-auto">
                     <button
                       type="button"
                       onClick={() => setProvider('webdav')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                      className={`px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition text-center whitespace-normal sm:whitespace-nowrap ${
                         draftConfig.provider === 'webdav'
                           ? 'bg-white text-emerald-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -433,7 +491,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setProvider('s3')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                      className={`px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition text-center whitespace-normal sm:whitespace-nowrap ${
                         draftConfig.provider === 's3'
                           ? 'bg-white text-emerald-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -575,6 +633,13 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                           className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                         />
                       </div>
+                    </div>
+
+                    <div className="bg-emerald-50/80 border border-emerald-200/80 rounded-xl px-3 py-2.5 text-[11px] text-emerald-900 leading-relaxed space-y-1">
+                      <div className="font-bold">坚果云填写提醒：</div>
+                      <div>1. 服务器地址固定填 <code className="bg-white/80 px-1 rounded">https://dav.jianguoyun.com/dav/</code>；</div>
+                      <div>2. 密码请登录坚果云网页版 → 账户信息 → 安全选项 → 第三方应用管理，添加“沐源医话”生成 16 位<strong>应用专用密码</strong>（切勿填网站登录密码）；</div>
+                      <div>3. 默认目录名 <code className="bg-white/80 px-1 rounded">/muyuan-ehr</code> 将自动创建；也可设为 <code className="bg-white/80 px-1 rounded">/</code> 直接同步到根目录。</div>
                     </div>
                   </div>
                 )}
@@ -847,6 +912,41 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                   </button>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="flex items-start space-x-2 bg-slate-50 border border-slate-200 hover:border-emerald-400 rounded-xl px-3 py-2 cursor-pointer transition">
+                    <input
+                      type="checkbox"
+                      checked={includeFormulasInSnapshotBackup}
+                      onChange={(e) => setIncludeFormulasInSnapshotBackup(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-emerald-700 rounded shrink-0"
+                    />
+                    <span className="text-xs text-slate-700 leading-snug">
+                      <strong className="text-slate-900">
+                        本地快照备份时，方剂导入与自拟方导入的 TXT / JSON 或图片也一起备份
+                      </strong>
+                      <span className="block text-[11px] text-slate-500 mt-0.5">
+                        包含「导入方剂/自拟方」与「图片存方」（当前 {customFormulas.length} 首 / {customFormulaImagesCount} 图）
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex items-start space-x-2 bg-slate-50 border border-slate-200 hover:border-emerald-400 rounded-xl px-3 py-2 cursor-pointer transition">
+                    <input
+                      type="checkbox"
+                      checked={includeFormulasInSnapshotRestore}
+                      onChange={(e) => setIncludeFormulasInSnapshotRestore(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-emerald-700 rounded shrink-0"
+                    />
+                    <span className="text-xs text-slate-700 leading-snug">
+                      <strong className="text-slate-900">
+                        本地快照同步/回滚导入时，方剂导入与自拟方导入的 TXT / JSON 或图片也一起导入
+                      </strong>
+                      <span className="block text-[11px] text-slate-500 mt-0.5">
+                        取消勾选则仅恢复患者与医案，保留当前本机已保存的方剂
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
                 {snapshots.length === 0 ? (
                   <div className="text-center py-8 bg-slate-50 rounded-xl text-xs text-slate-500">
                     暂无本地快照，点击右上角即可生成第一份本机安全存档。
@@ -985,8 +1085,12 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
         title={pendingSyncConfirmMode === 'push' ? '确认上传覆盖云端' : '确认从云端拉取覆盖本机'}
         message={
           pendingSyncConfirmMode === 'push'
-            ? '确认将本机全部患者、医案与自拟/导入方剂（含图片）上传覆盖云端备份吗？'
-            : '确认从云端拉取档案（含自拟/导入方剂）并覆盖本机当前数据吗？（操作前将自动生成本机恢复快照）'
+            ? syncExportFormulasEnabled
+              ? '确认将本机全部患者、医案与自拟/导入方剂（含图片）上传覆盖云端备份吗？'
+              : '确认将本机全部患者与医案上传覆盖云端备份吗？（未勾选备份自拟/导入方剂）'
+            : syncImportFormulasEnabled
+              ? '确认从云端拉取档案（含自拟/导入方剂）并覆盖本机当前数据吗？（操作前将自动生成本机恢复快照）'
+              : '确认从云端拉取患者与医案并覆盖本机吗？（未勾选导入方剂，将保留本机现有方剂；操作前将自动生成恢复快照）'
         }
         confirmText={pendingSyncConfirmMode === 'push' ? '确认上传覆盖' : '确认拉取覆盖'}
         onCancel={() => setPendingSyncConfirmMode(null)}
@@ -1009,7 +1113,8 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
               确认将本机数据回滚至 <strong className="text-slate-900">{formatTimestamp(pendingRestoreSnapshot.createdAt)}</strong>{' '}
               的快照吗？（包含 <strong>{pendingRestoreSnapshot.patientCount}</strong> 位患者、
               <strong>{pendingRestoreSnapshot.visitCount}</strong> 条医案、
-              <strong>{pendingRestoreSnapshot.formulaCount || 0}</strong> 首自拟/导入方剂）
+              <strong>{includeFormulasInSnapshotRestore ? pendingRestoreSnapshot.formulaCount || 0 : 0}</strong> 首自拟/导入方剂
+              {!includeFormulasInSnapshotRestore ? '；未勾选导入方剂，将保留本机现有方剂' : ''}）
             </>
           ) : (
             ''

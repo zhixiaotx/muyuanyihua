@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Key, Plus, Trash2, Edit2, Check, X, Shield, Sparkles, Globe, Cpu } from 'lucide-react';
 import { AiApiProfile, loadAiProfiles, saveAiProfiles, loadActiveAiProfileId, saveActiveAiProfileId } from '../utils/aiApiConfig';
 
@@ -19,12 +19,19 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
   const [editingProfile, setEditingProfile] = useState<AiApiProfile | null>(null);
   const [isCreating, setIsCreating] = useState(false);
 
+  useEffect(() => {
+    if (isOpen) {
+      setProfiles(loadAiProfiles());
+      setActiveId(loadActiveAiProfileId());
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
-  const handleSelectActive = (id: string) => {
+  const handleSelectActive = (id: string, sourceProfiles: AiApiProfile[] = profiles) => {
     setActiveId(id);
     saveActiveAiProfileId(id);
-    const updated = profiles.map(p => ({ ...p, isDefault: p.id === id }));
+    const updated = sourceProfiles.map(p => ({ ...p, isDefault: p.id === id }));
     setProfiles(updated);
     saveAiProfiles(updated);
     if (onActiveProfileChanged) onActiveProfileChanged();
@@ -40,22 +47,20 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
       setProfiles(filtered);
       saveAiProfiles(filtered);
       if (activeId === id) {
-        handleSelectActive(filtered[0].id);
+        handleSelectActive(filtered[0].id, filtered);
       }
     }
   };
 
   const handleSaveProfile = (profile: AiApiProfile) => {
-    let updated: AiApiProfile[];
-    if (profiles.some(p => p.id === profile.id)) {
-      updated = profiles.map(p => p.id === profile.id ? profile : p);
-    } else {
-      updated = [...profiles, profile];
-    }
+    const isExisting = profiles.some(p => p.id === profile.id);
+    const updated = isExisting
+      ? profiles.map(p => p.id === profile.id ? profile : p)
+      : [...profiles, profile];
     setProfiles(updated);
     saveAiProfiles(updated);
-    if (profile.isDefault || profiles.length === 1) {
-      handleSelectActive(profile.id);
+    if (!isExisting || profile.isDefault || updated.length === 1) {
+      handleSelectActive(profile.id, updated);
     }
     setEditingProfile(null);
     setIsCreating(false);

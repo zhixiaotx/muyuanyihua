@@ -68,10 +68,14 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [pendingImportResult, setPendingImportResult] = useState<ParsedImportResult | null>(null);
+  const [includeCustomFormulasExport, setIncludeCustomFormulasExport] = useState(true);
+  const [includeCustomFormulasImport, setIncludeCustomFormulasImport] = useState(true);
 
+  const visitImagesCount = visits.reduce((sum, v) => sum + (v.images?.length || 0), 0);
+  const customFormulaImagesCount = countFormulaImages(customFormulas);
+  const activeExportFormulas = includeCustomFormulasExport ? customFormulas : [];
   const totalImagesCount =
-    visits.reduce((sum, v) => sum + (v.images?.length || 0), 0) +
-    countFormulaImages(customFormulas);
+    visitImagesCount + (includeCustomFormulasExport ? customFormulaImagesCount : 0);
 
   const runSyncExport = async (fn: () => ExportedFilePayload) => {
     setErrorMsg('');
@@ -94,7 +98,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     setIsExportingDoc(true);
     try {
       const payload = await ensureNativeSaved(
-        await exportToDoc(patients, visits, undefined, customFormulas)
+        await exportToDoc(patients, visits, undefined, activeExportFormulas)
       );
       setLastExported(payload);
       if (payload.nativeError) {
@@ -114,7 +118,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
     setIsExportingDocx(true);
     try {
       const payload = await ensureNativeSaved(
-        await exportToDocx(patients, visits, undefined, customFormulas)
+        await exportToDocx(patients, visits, undefined, activeExportFormulas)
       );
       setLastExported(payload);
       if (payload.nativeError) {
@@ -150,14 +154,26 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   };
 
   const executeImportResult = (result: ParsedImportResult) => {
-    const incomingFormulas = result.customFormulas || [];
+    const rawIncomingFormulas = result.customFormulas || [];
+    const incomingFormulas = includeCustomFormulasImport ? rawIncomingFormulas : [];
     const isFormulaOnlyFile =
       result.patients.length === 0 &&
       result.visits.length === 0 &&
-      incomingFormulas.length > 0;
+      rawIncomingFormulas.length > 0;
+
+    if (isFormulaOnlyFile && !includeCustomFormulasImport) {
+      setErrorMsg(
+        '当前文件仅包含自拟/导入方剂，请勾选“方剂导入与自拟方导入的 TXT / JSON 或图片文件也一起导入”后再执行导入。'
+      );
+      return;
+    }
 
     if (importMode === 'replace' && result.mode === 'structured' && !isFormulaOnlyFile) {
-      onRestoreData(result.patients, result.visits, incomingFormulas);
+      onRestoreData(
+        result.patients,
+        result.visits,
+        includeCustomFormulasImport ? incomingFormulas : undefined
+      );
     } else {
       // Merge without duplicating identical IDs
       const existingPatientIds = new Set(patients.map((p) => p.id));
@@ -174,27 +190,49 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
         return incoming || v;
       });
 
-      const existingFormulaIds = new Set(customFormulas.map((f) => f.id));
-      const newFormulas = incomingFormulas.filter((f) => !existingFormulaIds.has(f.id));
-      const updatedFormulas = customFormulas.map((f) => {
-        const incoming = incomingFormulas.find((nf) => nf.id === f.id);
-        return incoming || f;
-      });
+      let mergedFormulasArg: FormulaTemplate[] | undefined = undefined;
+      if (includeCustomFormulasImport) {
+        const existingFormulaIds = new Set(customFormulas.map((f) => f.id));
+        const newFormulas = incomingFormulas.filter((f) => !existingFormulaIds.has(f.id));
+        const updatedFormulas = customFormulas.map((f) => {
+          const incoming = incomingFormulas.find((nf) => nf.id === f.id);
+          return incoming || f;
+        });
+        mergedFormulasArg = [...newFormulas, ...updatedFormulas];
+      }
 
       onRestoreData(
         [...newPatients, ...updatedPatients],
         [...newVisits, ...updatedVisits],
-        [...newFormulas, ...updatedFormulas]
+        mergedFormulasArg
       );
     }
 
+    const effectiveImageCount = includeCustomFormulasImport
+      ? result.imageCount
+      : Math.max(0, result.imageCount - countFormulaImages(rawIncomingFormulas));
+
     setSuccessMsg(
-      `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案、${incomingFormulas.length} 首自拟/导入方剂及 ${result.imageCount} 张图片！`
+      includeCustomFormulasImport
+        ? `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案、${incomingFormulas.length} 首自拟/导入方剂及 ${effectiveImageCount} 张图片！`
+        : `成功导入 ${result.patients.length} 位患者、${result.visits.length} 条医案及 ${effectiveImageCount} 张图片（已跳过方剂导入，保留现有方剂）！`
     );
     setTimeout(() => onClose(), 1600);
   };
 
   const applyImportResult = (result: ParsedImportResult) => {
+    const rawIncomingFormulas = result.customFormulas || [];
+    if (
+      result.patients.length === 0 &&
+      result.visits.length === 0 &&
+      rawIncomingFormulas.length > 0 &&
+      !includeCustomFormulasImport
+    ) {
+      setErrorMsg(
+        '当前文件仅包含自拟/导入方剂，请先勾选下方“方剂导入与自拟方导入的 TXT / JSON 或图片文件也一起导入”。'
+      );
+      return;
+    }
     setPendingImportResult(result);
   };
 
@@ -301,19 +339,35 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
           {/* Export Section (All 7 Formats with Images) */}
           <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-bold text-slate-800 text-sm">1. 多格式一键导出（文字 + 图片 + 自拟/导入方剂同步打包）</h4>
+              <h4 className="font-bold text-slate-800 text-sm">
+                1. 多格式一键导出（文字 + 图片{includeCustomFormulasExport ? ' + 自拟/导入方剂同步打包' : ' · 仅导出患者与医案'}）
+              </h4>
               <span className="inline-flex items-center text-[11px] bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full font-semibold">
                 <ImageIcon className="w-3 h-3 mr-1" />
-                当前含 {customFormulas.length} 首方剂 / {totalImagesCount} 张图片
+                当前含 {activeExportFormulas.length} 首方剂 / {totalImagesCount} 张图片
               </span>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              以下任意格式均会将患者档案、诊疗记录、处方用药与自拟/导入方剂（含文字与图片）完整导出：
-            </p>
+            <label className="flex items-start space-x-2.5 bg-white border border-slate-200 hover:border-emerald-400 rounded-xl px-3 py-2.5 cursor-pointer transition">
+              <input
+                type="checkbox"
+                checked={includeCustomFormulasExport}
+                onChange={(e) => setIncludeCustomFormulasExport(e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-emerald-700 rounded shrink-0"
+              />
+              <span className="text-xs text-slate-700 leading-relaxed">
+                <strong className="text-slate-900">
+                  方剂导入与自拟方导入的 TXT / JSON 或图片文件也一起导出备份
+                </strong>
+                <span className="block text-[11px] text-slate-500 mt-0.5">
+                  包含看诊页/方剂库「导入方剂/自拟方」与「图片存方」入口（支持 TXT、JSON、图片/拍照与手动录入）保存的{' '}
+                  <strong>{customFormulas.length}</strong> 首方剂与 <strong>{customFormulaImagesCount}</strong> 张方剂图片
+                </span>
+              </span>
+            </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToJson(patients, visits, undefined, customFormulas))}
+                onClick={() => runSyncExport(() => exportToJson(patients, visits, undefined, activeExportFormulas))}
                 className="bg-emerald-700 hover:bg-emerald-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileCode className="w-3.5 h-3.5 shrink-0" />
@@ -339,7 +393,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToXlsx(patients, visits, undefined, customFormulas))}
+                onClick={() => runSyncExport(() => exportToXlsx(patients, visits, undefined, activeExportFormulas))}
                 className="bg-green-700 hover:bg-green-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
@@ -347,7 +401,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToCsv(patients, visits, undefined, customFormulas))}
+                onClick={() => runSyncExport(() => exportToCsv(patients, visits, undefined, activeExportFormulas))}
                 className="bg-amber-700 hover:bg-amber-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
@@ -355,7 +409,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToMd(patients, visits, undefined, customFormulas))}
+                onClick={() => runSyncExport(() => exportToMd(patients, visits, undefined, activeExportFormulas))}
                 className="bg-teal-700 hover:bg-teal-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileText className="w-3.5 h-3.5 shrink-0" />
@@ -363,7 +417,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToTxt(patients, visits, undefined, customFormulas))}
+                onClick={() => runSyncExport(() => exportToTxt(patients, visits, undefined, activeExportFormulas))}
                 className="bg-slate-700 hover:bg-slate-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <FileText className="w-3.5 h-3.5 shrink-0" />
@@ -371,7 +425,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => runSyncExport(() => exportToHtml(patients, visits, undefined, customFormulas))}
+                onClick={() => runSyncExport(() => exportToHtml(patients, visits, undefined, activeExportFormulas))}
                 className="bg-indigo-700 hover:bg-indigo-600 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-sm"
               >
                 <Globe className="w-3.5 h-3.5 shrink-0" />
@@ -492,9 +546,26 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               </button>
             </div>
 
+            <label className="flex items-start space-x-2.5 bg-white border border-slate-200 hover:border-emerald-400 rounded-xl px-3 py-2.5 cursor-pointer transition">
+              <input
+                type="checkbox"
+                checked={includeCustomFormulasImport}
+                onChange={(e) => setIncludeCustomFormulasImport(e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-emerald-700 rounded shrink-0"
+              />
+              <span className="text-xs text-slate-700 leading-relaxed">
+                <strong className="text-slate-900">
+                  方剂导入与自拟方导入的 TXT / JSON 或图片文件也一起导入
+                </strong>
+                <span className="block text-[11px] text-slate-500 mt-0.5">
+                  导入 JSON / TXT / MD / DOC / DOCX / XLSX / CSV / HTML 时，同时还原其中携带的「导入方剂/自拟方」与「图片存方」（支持 TXT、JSON、图片/拍照与手动录入）数据
+                </span>
+              </span>
+            </label>
+
             <input
               type="file"
-              accept=".json,.txt,.md,.doc,.docx,.xlsx,.xls,.csv,.html,.htm,text/plain,text/csv,application/json"
+              accept=".json,.txt,.md,.doc,.docx,.xlsx,.xls,.csv,.tsv,.html,.htm,text/plain,text/csv,text/comma-separated-values,application/vnd.ms-excel,application/json"
               onChange={handleFileUpload}
               className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 cursor-pointer"
             />
@@ -502,6 +573,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
               value={importText}
               onChange={(e) => {
                 setPendingBinaryResult(null);
+                setSelectedFileName('');
                 setImportText(e.target.value);
               }}
               placeholder="或在此粘贴 JSON / TXT / Markdown / CSV / HTML 医案文本内容..."
@@ -529,7 +601,17 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
                 解析成功（格式：<strong className="text-emerald-800">{pendingImportResult.sourceFormat}</strong>）：
               </p>
               <p>
-                • 患者：<strong>{pendingImportResult.patients.length}</strong> 位｜医案：<strong>{pendingImportResult.visits.length}</strong> 条｜方剂：<strong>{pendingImportResult.customFormulas?.length || 0}</strong> 首｜图片：<strong>{pendingImportResult.imageCount}</strong> 张
+                • 患者：<strong>{pendingImportResult.patients.length}</strong> 位｜医案：<strong>{pendingImportResult.visits.length}</strong> 条｜方剂：
+                <strong>
+                  {includeCustomFormulasImport ? pendingImportResult.customFormulas?.length || 0 : 0}
+                </strong>{' '}
+                首{!includeCustomFormulasImport && (pendingImportResult.customFormulas?.length || 0) > 0 ? '（未勾选导入方剂，保留现有）' : ''}｜图片：
+                <strong>
+                  {includeCustomFormulasImport
+                    ? pendingImportResult.imageCount
+                    : Math.max(0, pendingImportResult.imageCount - countFormulaImages(pendingImportResult.customFormulas || []))}
+                </strong>{' '}
+                张
               </p>
               <p>
                 确认以「<strong className={importMode === 'replace' ? 'text-amber-700' : 'text-emerald-800'}>

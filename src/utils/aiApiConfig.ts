@@ -73,13 +73,15 @@ export const saveAiProfiles = (profiles: AiApiProfile[]): void => {
 };
 
 export const loadActiveAiProfileId = (): string => {
+  const profiles = loadAiProfiles();
   try {
     const saved = localStorage.getItem(ACTIVE_PROFILE_ID_KEY);
-    if (saved) return saved;
+    if (saved && profiles.some(p => p.id === saved)) {
+      return saved;
+    }
   } catch {
     // ignore
   }
-  const profiles = loadAiProfiles();
   const defaultProf = profiles.find(p => p.isDefault) || profiles[0];
   return defaultProf ? defaultProf.id : 'default-google';
 };

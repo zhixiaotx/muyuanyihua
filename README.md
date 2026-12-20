@@ -19,7 +19,7 @@
 │   └── merge_all_formulas.py     # 【经典方剂去重清洗合并脚本】自动解析 /data 下 8 份《伤寒论》《金匮要略》原始 JSON，统一异体字与别名、合并补充字段、按原方提取药味剂量并生成总 JSON 与前端库 `src/data/classicFormulas.json`。
 ├── .github/
 │   └── workflows/
-│       └── deploy.yml            # 【GitHub Actions 自动化流水线】CI/CD 构建脚本：代码推送到 main/master 分支时，自动递增版本号（如 v1.0.1 → v1.0.2）并生成升级日志，打包推送前端至 gh-pages 分支部署网页端，同时自动打包 Windows x32/x64 桌面压缩包（含应用图标与一键启动脚本）及注入原生应用图标、支持固定正式签名与 Google Maven Central 镜像防 429 重试的 Android APK 并直接发布到仓库右侧的 GitHub Releases。
+│       └── deploy.yml            # 【GitHub Actions 自动化流水线】CI/CD 构建脚本：代码推送到 main/master 分支时，自动递增版本号（如 v1.0.1 → v1.0.2）并生成升级日志，打包推送前端至 gh-pages 分支部署网页端，同时自动打包 Windows x32/x64 桌面压缩包（含应用图标与一键启动脚本）及注入原生应用图标、`WebDavHttpPlugin`（OkHttp 原生支撑 WebDAV `PROPFIND`/`MKCOL` 协议）、固定正式签名与 Google Maven Central 镜像防 429 重试的 Android APK 并直接发布到仓库右侧的 GitHub Releases。
 ├── assets/
 │   └── android/
 │       └── mipmap-*/             # 【Android 原生应用桌面图标集】48px–192px（mdpi 到 xxxhdpi）五套标准分辨率的“沐源医话”翡翠金葫芦草药桌面图标（ic_launcher.png / ic_launcher_round.png / ic_launcher_foreground.png），在 CI 编译 APK 时自动写入安卓工程。
@@ -42,14 +42,14 @@
     ├── App.tsx                   # 【全局根组件与状态中枢】统筹管理患者数据状态（patients）、医案状态（visits）、自拟/导入方剂状态（customFormulas）、IndexedDB 本地持久化同步、视图切换（检索页/看诊表单页）及全局弹窗（新建患者、历史医案、经典方库、备份导出、云同步、AI 助手与设置、三端说明书）。
     ├── main.tsx                  # 【React 渲染入口文件】引入全局样式并使用 ReactDOM 将根组件 App 挂载至 index.html 的 root 节点。
     ├── index.css                 # 【全局样式核心表】引入 Tailwind CSS 样式引擎，配置隐藏视觉滚动条（无右侧/底部滑块）以及完整 A4 多页 `@media print` 病历打印样式。
-    ├── types.ts                  # 【TypeScript 数据模型定义】严谨定义 Patient（患者档案）、VisitRecord（医案记录、`advice` 患者备注与分区图片 `sectionImages`）、Herb（中药药味克数）、FormulaTemplate（含原方剂量 `rawDosage`、现代折算 `modernDosage`、原文 `originalText`、自拟标记 `isCustom`、图片数组 `images` 及时间戳）、TombstoneRecord（支持 `patient` / `visit` / `formula` 删除墓碑）与 LocalSnapshot（含 `formulaCount`）。
+    ├── types.ts                  # 【TypeScript 数据模型定义】严谨定义 Patient（患者档案）、VisitRecord（医案记录、`advice` 患者备注与分区图片 `sectionImages`）、Herb（中药药味克数）、FormulaTemplate（含原方剂量 `rawDosage`、现代折算 `modernDosage`、原文 `originalText`、自拟标记 `isCustom`、图片数组 `images` 及时间戳）、TombstoneRecord（支持 `patient` / `visit` / `formula` 删除墓碑）、CloudSyncConfig（含 `syncExportCustomFormulas` 与 `syncImportCustomFormulas` 独立开关）与 LocalSnapshot（含 `formulaCount`）。
     ├── mockData.ts               # 【开箱即用初始数据与全量方剂入口】内置全新虚构演示档案（林清远、周明轩、陈舒宁等）与按时间顺排的新版三段式示例医案（`v-1`～`v-4`），并全量导入 `src/data/classicFormulas.json` 与高频临床名方组成 262 首完整经典方剂库。
     ├── utils/                    # 【工具函数模块】
     │   ├── aiApiConfig.ts        # 【多模型 AI 接口本地配置管理】管理 Google Gemini、DeepSeek、硅基流动、通义千问及自定义 OpenAI 兼容网关配置，所有 API Key 严格保存在本地 `localStorage`，绝不上云、绝不写入导出备份。
     │   ├── formulaImport.ts      # 【自拟方与导入方剂解析工具】提供 UTF-8 / GB18030 自动解码、方剂图片前端 Canvas 等比高清压缩（最长边 1400px / JPEG 0.82）、药味剂量智能拆解、方剂格式化插入处方文本，以及多格式导入解析（JSON 单方/数组/包装对象、内嵌 `<!--MUYUAN_FORMULAS_JSON_START-->` 块、结构化多方 TXT、纯文本单方 TXT 与图片去重）。
     │   ├── storageEngine.ts      # 【Moodiary 风格大容量本地存储引擎】基于 IndexedDB (`muyuan_ehr_db_v2`，`DB_VERSION = 2`) 持久化患者、医案、自拟/导入方剂（`custom_formulas` 表，安全平滑升级不清空旧数据）、图片与删除墓碑，自动无损迁移旧版 LocalStorage（含 `muyuan_custom_formulas_v1`），内置最多 15 份本机“时光机快照”（含方剂与方剂图片统计）防误删回滚。
-    │   ├── cloudSync.ts          # 【多协议云端加密同步引擎】内置 WebDAV（坚果云/Alist/Nextcloud/NAS）与 S3/MinIO/R2/OSS（纯 WebCrypto AWS SigV4 签名），支持 AES-256-GCM + PBKDF2 端到端信封加密、基于时间戳的 LWW 双向增量合并（患者、医案与自拟/导入方剂同步，含 `formula:<id>` 删除墓碑防幽灵复活）与安卓 APK 原生 `CapacitorHttp` 零跨域请求。
-    │   └── exportImport.ts       # 【全格式含图导入导出引擎】封装 JSON、DOC、DOCX、XLSX、CSV、Markdown、TXT、HTML 八大格式双向解析与生成；全程同步导出/还原患者、医案、舌苔/检查单图片及**自拟/导入方剂与方剂图片**（TXT 兼容新旧标记及纯文本兜底、CSV 使用 `###MUYUAN_CUSTOM_FORMULAS###` 独立分区、XLSX 使用 5 个工作表并对图片 Base64 按 30,000 字符分片、DOCX 生成 `[自拟方剂]` 段落与 `ImageRun` 图片）；在安卓 APK 中自动调用 `@capacitor/filesystem` 写入手机 `Documents/沐源医话/` 并联动 `@capacitor/share` 调起原生系统分享。
+    │   ├── cloudSync.ts          # 【多协议云端加密同步引擎】内置 WebDAV（坚果云/Alist/Nextcloud/NAS）与 S3/MinIO/R2/OSS（纯 WebCrypto AWS SigV4 签名），支持 AES-256-GCM + PBKDF2 端到端信封加密、基于时间戳的 LWW 双向增量合并（患者、医案与自拟/导入方剂同步，含 `formula:<id>` 删除墓碑防幽灵复活），并完整尊重“上传/备份方剂”与“拉取/导入方剂”双独立开关（取消导入开关时完整保护本机现有方剂）；安卓 APK 优先调用原生 OkHttp `WebDavHttp` 插件完美执行 `PROPFIND`/`MKCOL`/`PUT`/`GET`，并在纯 `CapacitorHttp`（`HttpURLConnection`）环境自动降级为 `GET`/`OPTIONS` 探针与自动补全坚果云 `/dav` 及中文目录 URI 编码。
+    │   └── exportImport.ts       # 【全格式含图导入导出引擎】封装 JSON、DOC、DOCX、XLSX、CSV、Markdown (.md)、TXT、HTML 八大格式双向解析与生成；全程同步导出/还原患者、医案、舌苔/检查单图片及**自拟/导入方剂与方剂图片**（TXT 兼容新旧标记及纯文本兜底、CSV 使用 `###MUYUAN_CUSTOM_FORMULAS###` 独立分区、XLSX 使用 5 个工作表并对图片 Base64 按 30,000 字符分片、DOCX 生成 `[自拟方剂]` 段落与 `ImageRun` 图片）；在安卓 APK 中自动调用 `@capacitor/filesystem` 写入手机 `Documents/沐源医话/` 并联动 `@capacitor/share` 调起原生系统分享。
     └── components/               # 【业务组件库】
         ├── Navbar.tsx            # 【顶部桌面导航栏】展示品牌 Logo 图片、“沐源医话”名称与自动版本号徽章、在案患者统计、AI 助手、方剂库、导入导出、云同步直达入口与“说明书”按钮（手机端精简保持一行完整显示）。
         ├── MobileBottomNav.tsx   # 【移动端底部常驻导航栏】专为手机触屏与单手拇指操作设计，采用五等分底部对齐网格，“开方看诊”圆形按钮上移浮出且文字齐平不截断，包含“检索档案”、“新建患者”、“开方看诊”、“经典方剂”、“多端备份”。
@@ -58,12 +58,12 @@
         ├── FormulaImportModal.tsx# 【方剂与自拟方导入弹窗】三标签交互界面：① `TXT / JSON 导入`（多选文件自动解码、粘贴文本实时解析预览）；② `图片 / 拍照存方`（多图上传、手机后置摄像头直拍、元信息录入与全屏灯箱预览）；③ `手动自拟方`（结构化录入方名/分类/来源/组成/主治/煎服法/禁忌与附图）；支持勾选“保存后同时插入当前处方栏”。
         ├── ConfirmModal.tsx      # 【全局高危删除确认弹窗】替代原生 `window.confirm`（避免 iframe/APK 中被拦截），在删除患者、医案记录、自拟/导入方剂、诊疗图片、本机快照或清空日志时统一弹出优雅确认对话框。
         ├── NewPatientModal.tsx   # 【新建患者档案弹窗】收集患者姓名、性别、年龄、手机号、临床标签、药物过敏史与住址，自动写入本地建档日期并支持自定义保存按钮文案。
-        ├── PatientHistoryModal.tsx # 【历史医案时间轴弹窗】按就诊时间倒序回溯历次看诊过程；卡片顶部统一样式展示就诊类型、时间与顺排编号（`V001`、`V002`…，悬停可查原始 ID），并与上方患者档案卡片按钮风格对齐；详情内与录入页保持一致（诊疗图片在上、文字在下，独立显示「患者备注」卡片）；支持修改、安全删除、图片灯箱放大、A4 打印与单患者八大格式含图导出。
+        ├── PatientHistoryModal.tsx # 【历史医案时间轴弹窗】按就诊时间倒序回溯历次看诊过程；卡片顶部统一样式展示就诊类型、时间与顺排编号（`V001`、`V002`…，悬停可查原始 ID），并与上方患者档案卡片按钮风格对齐；详情内与录入页保持一致（诊疗图片在上、文字在下，独立显示「患者备注」卡片）；支持修改、安全删除、图片灯箱放大、A4 打印与单患者八大格式含图导出（内设勾选框按需附带自拟/导入方剂与图片）。
         ├── FormulaLibraryModal.tsx # 【经典方剂参考库弹窗】内置全部 262 首清洗合并后的《伤寒论》《金匮要略》及临床名方，并实时合并展示用户导入/自拟方剂；支持「自拟/导入」专属筛选与实时数量统计、顶栏一键「导入方剂」、图片缩略图网格与点击全屏灯箱放大、仲景原文展开、使用禁忌、一键复制方剂以及仅针对自拟/导入方剂的安全删除确认。
         ├── AIAssistantModal.tsx  # 【智能中医助手对话弹窗】支持临床问答与方证讨论，调用后端 `/api/ai/chat` 代理并使用当前选中的本地模型配置，已针对手机端顶栏换行与触控进行适配。
         ├── AiSettingsModal.tsx   # 【多模型 AI 接口设置弹窗】支持添加、编辑、切换与删除多组 AI 模型配置（Gemini / DeepSeek / 硅基流动 / 通义千问 / 自定义 OpenAI 兼容网关），已针对移动端单列排版优化。
-        ├── BackupRestoreModal.tsx  # 【数据备份与多格式导入导出弹窗】支持一键导出与导入 JSON、DOC、DOCX、XLSX、CSV、Markdown (.md)、TXT 与 HTML 八大格式（舌苔/检查单图片与自拟/导入方剂及方剂图片全程随文档同步导出恢复）；导入文本/CSV 文件时自动识别 UTF-8 / GB18030 编码并直接预解析显示摘要（含方剂数），避免含大图文件卡死手机端；对“纯方剂文件”自动保护现有患者与医案不被覆盖清空；显示手机 APK 实际保存目录并支持系统分享与直达云端同步中心。
-        ├── CloudSyncModal.tsx    # 【本地存储与云端加密同步中心】管理 WebDAV / S3 / MinIO / R2 配置、端到端加密密码、立即双向同步/上传/拉取、本机时光机快照回滚（统计并展示患者、医案、图片与自拟/导入方剂数量，删除快照/清空日志带安全确认弹窗）及完整同步日志审计。
+        ├── BackupRestoreModal.tsx  # 【数据备份与多格式导入导出弹窗】支持一键导出与导入 JSON、DOC、DOCX、XLSX、CSV、Markdown (.md)、TXT 与 HTML 八大格式；导出区与导入区均内置独立复选框，可自由选择是否一并导出/导入「导入方剂/自拟方」与「图片存方」的 TXT/JSON/图片数据（取消勾选时自动保护本机现有方剂，纯方剂文件若未勾选会弹出明确提示）；导入文本/CSV 自动识别 UTF-8 / GB18030 编码并直接预解析显示摘要，显示手机 APK 实际保存目录并支持系统分享与直达云端同步中心。
+        ├── CloudSyncModal.tsx    # 【本地存储与云端加密同步中心】管理 WebDAV / S3 / MinIO / R2 配置（自带坚果云填写提醒及移动端自适应双行协议切换条，并实时显示当前安卓原生 OkHttp/WebDAV 通道状态）、端到端加密密码、立即双向同步/上传/拉取（内设「云端备份/上传方剂」与「云端同步/拉取导入方剂」双独立复选框）、本机时光机快照创建与回滚（同样内置快照备份/恢复是否包含自拟/导入方剂与图片的复选框，删除快照/清空日志带安全确认弹窗）及完整同步日志审计。
         └── DeploymentGuideModal.tsx# 【三端软件使用说明书与多端部署指南弹窗】顶部嵌显品牌 Logo，分标签图文详解“软件操作说明书”、“Web 网页端”、“Windows 电脑端（x32/x64）”及“Android 安卓端”的安装、离线运行、原生导出、云同步与防丢备份步骤，并内置 HTML/PDF/MD 官方说明书直达下载。
 ```
 
@@ -143,7 +143,10 @@
    - **手动自拟方**：按结构化字段录入方名、分类、来源、组成、主治、煎服法、禁忌及可选附图。
    - 可勾选 **“保存后同时插入当前处方栏”**，保存即填入本次开方区域。
 3. **经典方剂参考库统一查看与管理**：所有导入与自拟方剂均永久保存在本地 IndexedDB（`custom_formulas` 表），自动汇入 **「经典方剂参考库」** 顶部，并在看诊页方剂实时搜索框中同步检索（带 **「自拟/导入」** 与图片数量徽章）；参考库内置 **「自拟/导入」** 筛选标签，支持图片放大查看、一键复制及带二次确认弹窗的安全删除（仅自拟/导入方剂可删除，不会误删内置经典经方）。
-4. **全链路随行备份与同步**：执行任意 **8 大格式导出/备份**、**本机时光机快照** 或 **WebDAV / S3 云端加密同步** 时，自拟/导入方剂（含文字与图片）会自动随医案一起导出、还原与跨设备增量合并（并记录 `formula:<id>` 删除墓碑防止多端同步幽灵复活）。
+4. **全链路随行备份与同步（支持精细复选框控制）**：
+   - **8 大格式导出/备份（JSON / TXT / MD / DOC / DOCX / XLSX / CSV / HTML）**：在「数据备份与多格式导入导出」的导出区新增 **「方剂导入与自拟方导入的 TXT / JSON 或图片文件也一起导出备份」** 复选框（默认勾选），在「单个患者历史医案 → 导出此患者」菜单内同样提供可选复选框（默认不勾选，需要时一键开启）。
+   - **8 大格式导入恢复**：在「数据备份与多格式导入导出」的导入区新增 **「方剂导入与自拟方导入的 TXT / JSON 或图片文件也一起导入」** 复选框（默认勾选）。若取消勾选，系统仅导入患者与医案并完整保留本机现有自拟/导入方剂；若上传的是“纯方剂文件”且未勾选，系统会弹出明确提示防止空导入。
+   - **云端同步与本机快照（Cloud Sync & Local Snapshots）**：在「云端同步配置」与「本地存储与快照」两个标签页内均设有独立的 **备份/上传** 与 **同步/拉取/回滚导入** 复选框，可精细决定是否随云端/快照一起备份或还原「导入方剂/自拟方」与「图片存方」（含文字与图片，并记录 `formula:<id>` 删除墓碑防止多端同步幽灵复活）。
 
 ---
 
@@ -226,11 +229,11 @@
    - **服务器地址**：`https://dav.jianguoyun.com/dav/`
    - **登录账号**：填写坚果云注册邮箱（如 `doctor@163.com`）；
    - **应用密码**：粘贴刚才在后台生成的 16 位专属应用密码（**注意：切勿填写坚果云网站登录密码！**）；
-   - **远端路径**：填写 `/沐源医话备份/`；
+   - **远端路径**：填写 `/沐源医话备份/` 或保留默认 `/muyuan-ehr`（安卓新版 APK 内置原生 OkHttp 通道可自动建目录；若在不支持 `MKCOL` 的旧版壳中运行，可先在坚果云新建同名文件夹或填 `/`）；
    - **端到端加密密码**：自行设定一个您专属的强密码（如 `MyTcmClinic2026!`）；
 3. **开启加密与立即同步**：
    - 勾选 **“开启端到端加密 (AES-256-GCM)”**；
-   - 点击 **“立即双向同步”**，数据将在本机加密后上传，并在其他设备输入相同配置一键拉取合并。
+   - 点击 **“测试连接”** 或 **“立即双向同步”**，数据将在本机加密后上传，并在其他设备输入相同配置一键拉取合并。
 
 ### 5. 自建 Alist / Nextcloud / 局域网 NAS WebDAV 配置
 - **Alist 挂载网盘**：服务器地址填 `http://192.168.1.100:5244/dav/`，填入 Alist 账号与密码，路径填挂载目录（如 `/网盘/沐源医话/`）。
@@ -565,6 +568,28 @@
 - **现象**：预览页面控制台偶发 Vite dev client 的 WebSocket 连接失败堆栈。
 - **原因**：云端开发预览环境按设计禁用了 HMR 热更新 WebSocket（`DISABLE_HMR=true`），并非业务代码错误，也不会影响打包或正式部署运行。
 - **避坑解法**：无需修改 `vite.config.ts`，确认构建与 `tsc --noEmit` 通过后直接忽略该提示即可。
+
+### 坑 39：CSV 各类现实表格变体解析失败与 XLSX 导出重复拼接 `患者备注`
+- **现象**：1) 部分地区 Excel/WPS 另存的 CSV 使用 `;` 分号或 `\t` 制表符（TSV）分隔、或表头前带标题行/空行时无法识别，直接把整段表格塞进单个患者备注；2) 纯方剂 CSV 无患者列时被跳过；3) 第三方表头列名不统一（如 `病人姓名`/`手机`/`病情`/`备注`）导致导入为空；4) 部分安卓文件管理器选不到 `.csv` 文件；5) 导出 `.xlsx` 时 `处方用药与医嘱` 默认 `includeAdvice = true`，导致 `患者备注` 同时出现在处方栏和备注栏（重复 44 字）。
+- **避坑解法**：
+  1. 在 `src/utils/exportImport.ts` 中新增 `detectCsvDelimiter()`（自动识别 `,` / `;` / `\t` 并跳过单格标题行）、`findHeaderIdx()`（扫描前 5 行定位真实表头）、`extractCsvImages()`（容忍换行 Base64）、常用中英文列名别名匹配与纯方剂 `CSV方剂` 安全返回（覆盖恢复模式下不误删现有病历）；
+  2. 在 `src/components/BackupRestoreModal.tsx` 中补全 `.tsv`、`text/comma-separated-values`、`application/vnd.ms-excel` 文件选择类型，并在手动编辑文本框时清空旧 `selectedFileName`；
+  3. 修复 `exportToXlsx` 调用 `getVisitPrescriptionSummaryText(v, false)` 并在 XLSX 导入时走 `splitPrescriptionAndAdvice`，使 CSV 与 JSON、XLSX、MD、TXT 的解析还原结果完全一致。（提示：若需在 Excel 中手动编辑含大图的备份，建议优先使用 **XLSX** 格式，避免 Excel 直接另存 CSV 时截断超过 32,767 字符的 Base64 图片单元格。）
+
+### 坑 40：安卓 APK 坚果云 WebDAV 云同步报 `Expected one of [OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, PATCH] but was PROPFIND / MKCOL`
+- **现象**：在 Android APK 内使用坚果云 WebDAV 时，点击 **「测试连接」** 报错 `Expected one of [...] but was PROPFIND`；点击 **「仅上传覆盖云端」** 或 **「立即双向同步」** 报错 `Expected one of [...] but was MKCOL`。
+- **原因**：Capacitor 内置的 `CapacitorHttp` 在 Android 端底层直接调用 Java 原生 `HttpURLConnection.setRequestMethod(method)`。Android JDK 的 `HttpURLConnection` 白名单硬编码仅允许常规 HTTP 动词（`OPTIONS/GET/HEAD/POST/PUT/DELETE/TRACE/PATCH`），遇到 WebDAV 扩展动词 `PROPFIND` 和 `MKCOL` 时会直接在本地抛出 `ProtocolException`，请求根本发不出去；同时部分中文远端路径未进行分段 URI 编码也会引起部分服务端异常。
+- **避坑解法**（借鉴 Moodiary 原生网络栈设计并实现双保险）：
+  1. **CI 注入原生 OkHttp WebDAV 插件（彻底原生支持）**：在 `.github/workflows/deploy.yml` 构建 Android APK 时自动注入 `WebDavHttpPlugin.java`（依赖 `com.squareup.okhttp3:okhttp:4.12.0`）并在 `MainActivity.java` 的 `super.onCreate` 之前注册 `registerPlugin(WebDavHttpPlugin.class)`。OkHttp 不受 `HttpURLConnection` 动词白名单限制，完整支持 `PROPFIND`、`MKCOL`、`PUT`、`GET`、`OPTIONS` 等全部 WebDAV 方法；
+  2. **JS 层智能降级与中文路径归一化**：在 `src/utils/cloudSync.ts` 中优先调用 `NativeWebDavHttp`（若为未注入原生插件的本地打包环境且抛出 `Expected one of` 错误，则自动降级用标准 `GET` 完成服务器/鉴权探测与已存在目录确认，并给出明确的手动建目录或 `/` 根目录提示）；同步自动补全 `dav.jianguoyun.com` 的 `/dav` 前缀并对中文路径逐段执行 `encodeURIComponent`；
+  3. **移动端同步界面适配**：在 `src/components/CloudSyncModal.tsx` 中将窄屏协议切换条改为自动换行的响应式网格，防止手机窄屏下选项被横向裁切，并在 WebDAV 表单底部新增坚果云 16 位应用专用密码填写提醒。
+
+### 坑 41：覆盖恢复、云端拉取或纯方剂导入时，需要按需隔离或同步「自拟/导入方剂及图片」
+- **现象**：1) 医生有时只想迁移或覆盖**患者医案**，不希望导入的旧备份把本机新积累的自拟方/拍照存方清掉或弄乱；2) 相反，在多格式导出（`JSON/TXT/MD/DOC/DOCX/XLSX/CSV/HTML`）、云端备份与本机快照时，又需要确保来自「导入方剂/自拟方」与「图片存方」的 TXT/JSON 和高清方剂图片能被明确选择一起带走。
+- **避坑解法**：
+  1. 在 `BackupRestoreModal.tsx`、`PatientHistoryModal.tsx`（单患者 8 格式导出菜单）、`CloudSyncModal.tsx`（Tab 1 云同步 & Tab 2 本地快照备份/回滚）全部接入独立的 **导出/备份复选框** 与 **导入/同步复选框**；
+  2. 在 `App.tsx` 的 `handleRestoreData` 与 `handleApplySyncedDataset` 中采用“仅当传入 `Array.isArray(...)` 时才更新 `customFormulas`”策略——当用户取消勾选“方剂一起导入”时，传入 `undefined` 即可无损导入患者与医案且 **100% 原封不动保留本机已保存的方剂与图片**；
+  3. 在 `cloudSync.ts` 中分别判定 `syncExportCustomFormulas` 与 `syncImportCustomFormulas`（并过滤对应的 `formula` 删除墓碑），避免在仅同步病历时误上传空方剂覆盖云端，或误清空本机方剂。
 
 ---
 

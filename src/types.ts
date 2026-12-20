@@ -150,6 +150,8 @@ export interface CloudSyncConfig {
   provider: SyncProvider;
   autoSyncOnLaunch: boolean;
   autoSyncOnSave: boolean;
+  syncExportCustomFormulas?: boolean;
+  syncImportCustomFormulas?: boolean;
   e2eeEnabled: boolean;
   e2eePassphrase: string;
   webdav: WebDAVConfig;

@@ -195,6 +195,176 @@ jobs:
             sed -i 's/versionName "[^"]*"/versionName "${{ needs.prepare-version.outputs.version_number }}"/' android/app/build.gradle
           fi
 
+      - name: Inject Native OkHttp WebDAV Plugin (Support PROPFIND & MKCOL)
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+
+            const javaDir = "android/app/src/main/java/com/tcm/clinic/ehr";
+            fs.mkdirSync(javaDir, { recursive: true });
+
+            const pluginCode = [
+              "package com.tcm.clinic.ehr;",
+              "",
+              "import com.getcapacitor.JSObject;",
+              "import com.getcapacitor.Plugin;",
+              "import com.getcapacitor.PluginCall;",
+              "import com.getcapacitor.PluginMethod;",
+              "import com.getcapacitor.annotation.CapacitorPlugin;",
+              "import java.nio.charset.StandardCharsets;",
+              "import java.util.Iterator;",
+              "import java.util.Locale;",
+              "import java.util.concurrent.ExecutorService;",
+              "import java.util.concurrent.Executors;",
+              "import java.util.concurrent.TimeUnit;",
+              "import okhttp3.MediaType;",
+              "import okhttp3.OkHttpClient;",
+              "import okhttp3.Request;",
+              "import okhttp3.RequestBody;",
+              "import okhttp3.Response;",
+              "import okhttp3.ResponseBody;",
+              "",
+              "@CapacitorPlugin(name = \"WebDavHttp\")",
+              "public class WebDavHttpPlugin extends Plugin {",
+              "",
+              "    private final ExecutorService executor = Executors.newCachedThreadPool();",
+              "    private final OkHttpClient baseClient = new OkHttpClient.Builder()",
+              "        .followRedirects(true)",
+              "        .followSslRedirects(true)",
+              "        .build();",
+              "",
+              "    @Override",
+              "    protected void handleOnDestroy() {",
+              "        super.handleOnDestroy();",
+              "        executor.shutdownNow();",
+              "    }",
+              "",
+              "    @PluginMethod",
+              "    public void request(final PluginCall call) {",
+              "        final String url = call.getString(\"url\", \"\");",
+              "        final String rawMethod = call.getString(\"method\", \"GET\");",
+              "        final String method = (rawMethod != null ? rawMethod : \"GET\").toUpperCase(Locale.ROOT);",
+              "        final JSObject headers = call.getObject(\"headers\", new JSObject());",
+              "        final String body = call.getString(\"body\", null);",
+              "        final Integer ctObj = call.getInt(\"connectTimeout\", 15000);",
+              "        final Integer rtObj = call.getInt(\"readTimeout\", 60000);",
+              "        final int connectTimeout = ctObj != null ? ctObj : 15000;",
+              "        final int readTimeout = rtObj != null ? rtObj : 60000;",
+              "",
+              "        if (url == null || url.isEmpty()) {",
+              "            call.reject(\"Missing request url\");",
+              "            return;",
+              "        }",
+              "",
+              "        executor.submit(() -> {",
+              "            try {",
+              "                OkHttpClient client = baseClient.newBuilder()",
+              "                    .connectTimeout(connectTimeout, TimeUnit.MILLISECONDS)",
+              "                    .readTimeout(readTimeout, TimeUnit.MILLISECONDS)",
+              "                    .writeTimeout(readTimeout, TimeUnit.MILLISECONDS)",
+              "                    .build();",
+              "",
+              "                Request.Builder builder = new Request.Builder().url(url);",
+              "                String contentType = null;",
+              "                boolean hasUserAgent = false;",
+              "",
+              "                if (headers != null) {",
+              "                    Iterator<String> keys = headers.keys();",
+              "                    while (keys.hasNext()) {",
+              "                        String key = keys.next();",
+              "                        String value = headers.getString(key, null);",
+              "                        if (value == null) continue;",
+              "                        if (\"content-type\".equalsIgnoreCase(key)) {",
+              "                            contentType = value;",
+              "                        } else if (\"user-agent\".equalsIgnoreCase(key)) {",
+              "                            hasUserAgent = true;",
+              "                        }",
+              "                        if (!\"content-length\".equalsIgnoreCase(key) && !\"host\".equalsIgnoreCase(key)) {",
+              "                            builder.header(key, value);",
+              "                        }",
+              "                    }",
+              "                }",
+              "",
+              "                if (!hasUserAgent) {",
+              "                    builder.header(\"User-Agent\", \"MuyuanTCM-Android/1.0\");",
+              "                }",
+              "",
+              "                RequestBody requestBody = null;",
+              "                boolean isNoBodyMethod = \"GET\".equals(method) || \"HEAD\".equals(method);",
+              "                boolean requiresBody =",
+              "                    \"POST\".equals(method) ||",
+              "                    \"PUT\".equals(method) ||",
+              "                    \"PATCH\".equals(method) ||",
+              "                    \"PROPPATCH\".equals(method) ||",
+              "                    \"REPORT\".equals(method);",
+              "",
+              "                if (!isNoBodyMethod) {",
+              "                    if (body != null) {",
+              "                        MediaType mediaType = contentType != null ? MediaType.parse(contentType) : null;",
+              "                        requestBody = RequestBody.create(body.getBytes(StandardCharsets.UTF_8), mediaType);",
+              "                    } else if (requiresBody) {",
+              "                        requestBody = RequestBody.create(new byte[0], null);",
+              "                    }",
+              "                }",
+              "",
+              "                builder.method(method, requestBody);",
+              "",
+              "                try (Response response = client.newCall(builder.build()).execute()) {",
+              "                    JSObject result = new JSObject();",
+              "                    result.put(\"status\", response.code());",
+              "",
+              "                    JSObject respHeaders = new JSObject();",
+              "                    for (String name : response.headers().names()) {",
+              "                        respHeaders.put(name, String.join(\", \", response.headers(name)));",
+              "                    }",
+              "                    result.put(\"headers\", respHeaders);",
+              "",
+              "                    ResponseBody respBody = response.body();",
+              "                    result.put(\"data\", respBody != null ? respBody.string() : \"\");",
+              "                    call.resolve(result);",
+              "                }",
+              "            } catch (Exception e) {",
+              "                String msg = e.getLocalizedMessage() != null ? e.getLocalizedMessage() : e.toString();",
+              "                call.reject(msg, e.getClass().getSimpleName(), e);",
+              "            }",
+              "        });",
+              "    }",
+              "}",
+              ""
+            ].join("\n");
+
+            fs.writeFileSync(path.join(javaDir, "WebDavHttpPlugin.java"), pluginCode, "utf8");
+
+            const mainActPath = path.join(javaDir, "MainActivity.java");
+            if (!fs.existsSync(mainActPath)) {
+              throw new Error("MainActivity.java not found at " + mainActPath);
+            }
+            let mainAct = fs.readFileSync(mainActPath, "utf8");
+            if (!mainAct.includes("registerPlugin(WebDavHttpPlugin.class)")) {
+              if (mainAct.includes("super.onCreate(savedInstanceState);")) {
+                mainAct = mainAct.replace(
+                  "super.onCreate(savedInstanceState);",
+                  "registerPlugin(WebDavHttpPlugin.class);\n        super.onCreate(savedInstanceState);"
+                );
+              } else {
+                throw new Error("Unexpected MainActivity.java structure");
+              }
+              fs.writeFileSync(mainActPath, mainAct, "utf8");
+            }
+
+            const appGradlePath = "android/app/build.gradle";
+            let appGradle = fs.readFileSync(appGradlePath, "utf8");
+            if (!appGradle.includes("com.squareup.okhttp3:okhttp")) {
+              appGradle = appGradle.replace(
+                /dependencies\s*\{/,
+                "dependencies {\n    implementation \x27com.squareup.okhttp3:okhttp:4.12.0\x27"
+              );
+              fs.writeFileSync(appGradlePath, appGradle, "utf8");
+            }
+            console.log("Injected WebDavHttpPlugin + OkHttp into Android project.");
+          '
+
       - name: Configure Gradle Maven Central Mirrors (Avoid HTTP 429)
         run: |
           mkdir -p "$HOME/.gradle/init.d"

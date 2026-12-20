@@ -1,4 +1,4 @@
-import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import {
   CloudSyncConfig,
   FormulaTemplate,
@@ -69,6 +69,23 @@ interface HttpResult {
   text: string;
 }
 
+interface NativeWebDavHttpPlugin {
+  request(options: {
+    url: string;
+    method: string;
+    headers?: Record<string, string>;
+    body?: string;
+    connectTimeout?: number;
+    readTimeout?: number;
+  }): Promise<{
+    status: number;
+    data: string;
+    headers?: Record<string, string>;
+  }>;
+}
+
+const NativeWebDavHttp = registerPlugin<NativeWebDavHttpPlugin>('WebDavHttp');
+
 const SYNC_FILENAME_PLAIN = 'muyuan-ehr-sync.json';
 const SYNC_FILENAME_ENC = 'muyuan-ehr-sync.enc.json';
 
@@ -76,6 +93,21 @@ const isSafeHttpUrl = (rawUrl: string): boolean => {
   try {
     const parsed = new URL(rawUrl.trim());
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
+
+const isUnsupportedHttpMethodError = (err: unknown): boolean => {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /Expected one of|ProtocolException|invalid method|unsupported method|unknown method/i.test(
+    msg
+  );
+};
+
+const hasNativeWebDavPlugin = (): boolean => {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('WebDavHttp');
   } catch {
     return false;
   }
@@ -109,12 +141,37 @@ const crossPlatformRequest = async (options: {
     throw new Error('服务器地址必须以 https:// 或 http:// 开头');
   }
 
+  const methodUpper = options.method.toUpperCase();
   const finalUrl = applyOptionalCorsProxy(options.url, options.corsProxyUrl);
 
   if (Capacitor.isNativePlatform()) {
+    if (hasNativeWebDavPlugin()) {
+      try {
+        const res = await NativeWebDavHttp.request({
+          url: options.url,
+          method: methodUpper,
+          headers: options.headers || {},
+          body: options.body,
+          connectTimeout: 15000,
+          readTimeout: 60000,
+        });
+        const text = typeof res.data === 'string' ? res.data : res.data == null ? '' : String(res.data);
+        return {
+          ok: res.status >= 200 && res.status < 300,
+          status: res.status,
+          text,
+        };
+      } catch (nativeErr) {
+        const errCode = (nativeErr as { code?: string } | null)?.code;
+        if (errCode !== 'UNIMPLEMENTED') {
+          throw nativeErr;
+        }
+      }
+    }
+
     const res = await CapacitorHttp.request({
       url: options.url,
-      method: options.method.toUpperCase(),
+      method: methodUpper,
       headers: options.headers || {},
       data: options.body,
       responseType: 'text',
@@ -136,7 +193,7 @@ const crossPlatformRequest = async (options: {
 
   try {
     const res = await fetch(finalUrl, {
-      method: options.method.toUpperCase(),
+      method: methodUpper,
       headers: options.headers,
       body: options.body,
     });
@@ -324,65 +381,214 @@ const decryptBundleText = async (rawText: string, passphrase: string): Promise<S
 
 // ==================== WebDAV 适配器 ====================
 
-const buildWebDAVUrls = (config: CloudSyncConfig, fileName: string) => {
-  const baseUrl = config.webdav.url.trim().replace(/\/+$/, '');
-  const cleanFolder = (config.webdav.remotePath || '/muyuan-ehr')
-    .trim()
-    .replace(/^\/+|\/+$/g, '');
-  const dirUrl = cleanFolder ? `${baseUrl}/${cleanFolder}` : baseUrl;
-  const fileUrl = `${dirUrl}/${fileName}`;
-  const authHeader = `Basic ${utf8Base64(`${config.webdav.username}:${config.webdav.password}`)}`;
-  return { baseUrl, cleanFolder, dirUrl, fileUrl, authHeader };
+const normalizeWebDAVBaseUrl = (rawUrl: string): string => {
+  const trimmed = rawUrl.trim();
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.hostname.toLowerCase() === 'dav.jianguoyun.com' &&
+      (parsed.pathname === '' || parsed.pathname === '/')
+    ) {
+      parsed.pathname = '/dav';
+    }
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return trimmed.replace(/\/+$/, '');
+  }
 };
 
-const ensureWebDAVDirectory = async (config: CloudSyncConfig): Promise<void> => {
-  const { baseUrl, cleanFolder, authHeader } = buildWebDAVUrls(config, SYNC_FILENAME_PLAIN);
-  if (!cleanFolder) return;
+const buildWebDAVUrls = (config: CloudSyncConfig, fileName: string) => {
+  const baseUrl = normalizeWebDAVBaseUrl(config.webdav.url);
+  const rawRemote = (config.webdav.remotePath ?? '/muyuan-ehr').trim();
+  const cleanFolder =
+    rawRemote === '/'
+      ? ''
+      : (rawRemote || '/muyuan-ehr').replace(/^\/+|\/+$/g, '');
+  const encodedSegments = cleanFolder
+    ? cleanFolder
+        .split('/')
+        .filter(Boolean)
+        .map((seg) => encodeURIComponent(seg))
+    : [];
+  const dirUrl = encodedSegments.length ? `${baseUrl}/${encodedSegments.join('/')}` : baseUrl;
+  const displayDirUrl = cleanFolder ? `${baseUrl}/${cleanFolder}` : baseUrl;
+  const fileUrl = `${dirUrl}/${encodeURIComponent(fileName)}`;
+  const authHeader = `Basic ${utf8Base64(`${config.webdav.username.trim()}:${config.webdav.password}`)}`;
+  return { baseUrl, cleanFolder, dirUrl, displayDirUrl, fileUrl, authHeader };
+};
+
+const ensureWebDAVDirectory = async (
+  config: CloudSyncConfig
+): Promise<{ dirReady: boolean; fallbackWarning?: string }> => {
+  const { baseUrl, cleanFolder, displayDirUrl, authHeader } = buildWebDAVUrls(
+    config,
+    SYNC_FILENAME_PLAIN
+  );
+  if (!cleanFolder) {
+    return { dirReady: true };
+  }
 
   const segments = cleanFolder.split('/').filter(Boolean);
   let currentPath = baseUrl;
   for (const seg of segments) {
     currentPath = `${currentPath}/${encodeURIComponent(seg)}`;
-    const res = await crossPlatformRequest({
-      url: currentPath,
-      method: 'MKCOL',
-      headers: {
-        Authorization: authHeader,
-      },
-      corsProxyUrl: config.webdav.corsProxyUrl,
-    });
-    // 201 Created, 405 Method Not Allowed (already exists), 301/409 ok
-    if (res.status === 401 || res.status === 403) {
-      throw new Error(`WebDAV 认证失败 (${res.status})，请检查账号或应用专用密码`);
+    try {
+      const res = await crossPlatformRequest({
+        url: currentPath,
+        method: 'MKCOL',
+        headers: {
+          Authorization: authHeader,
+        },
+        corsProxyUrl: config.webdav.corsProxyUrl,
+      });
+
+      if (res.status === 401) {
+        throw new Error('WebDAV 登录鉴权失败（HTTP 401），坚果云用户请使用“应用专用密码”');
+      }
+      if (res.status === 403 || res.status === 409) {
+        // 部分网盘对已存在目录执行 MKCOL 时会返回 403/409，先探测目录是否已存在
+        const checkExisting = await crossPlatformRequest({
+          url: `${currentPath}/`,
+          method: 'GET',
+          headers: { Authorization: authHeader },
+          corsProxyUrl: config.webdav.corsProxyUrl,
+        });
+        if (
+          checkExisting.ok ||
+          checkExisting.status === 207 ||
+          checkExisting.status === 405
+        ) {
+          continue;
+        }
+        if (checkExisting.status === 401 || res.status === 403) {
+          throw new Error(`WebDAV 认证或目录写入权限不足（HTTP ${res.status}），请检查账号或应用专用密码`);
+        }
+        throw new Error(`创建远端同步目录失败（HTTP ${res.status}）：${displayDirUrl}`);
+      }
+      // 200/201 Created, 204, 301/302 redirect, 405 Method Not Allowed (already exists)
+      if (
+        !res.ok &&
+        res.status !== 201 &&
+        res.status !== 204 &&
+        res.status !== 301 &&
+        res.status !== 302 &&
+        res.status !== 405
+      ) {
+        throw new Error(`创建远端目录响应异常（HTTP ${res.status}）`);
+      }
+    } catch (err) {
+      if (!isUnsupportedHttpMethodError(err)) {
+        throw err;
+      }
+
+      // 纯 CapacitorHttp (Android HttpURLConnection) 不支持 MKCOL 时，用 GET 检查目录是否已存在
+      const checkDir = await crossPlatformRequest({
+        url: `${currentPath}/`,
+        method: 'GET',
+        headers: {
+          Authorization: authHeader,
+        },
+        corsProxyUrl: config.webdav.corsProxyUrl,
+      });
+
+      if (checkDir.status === 401 || checkDir.status === 403) {
+        throw new Error(`WebDAV 认证失败（HTTP ${checkDir.status}），请检查账号或应用专用密码`);
+      }
+      if (checkDir.ok || checkDir.status === 207 || checkDir.status === 405) {
+        continue;
+      }
+
+      return {
+        dirReady: false,
+        fallbackWarning: `当前通道无法自动新建目录（MKCOL 受限）。请先在坚果云/网盘中手动新建「${cleanFolder}」文件夹，或将“云端同步目录名”设为 /，也可更新安装最新版 GitHub Actions 打包的安卓 APK。`,
+      };
     }
   }
+
+  return { dirReady: true };
 };
 
 const testWebDAV = async (config: CloudSyncConfig): Promise<string> => {
   if (!config.webdav.url.trim() || !config.webdav.username.trim() || !config.webdav.password) {
     throw new Error('请填写完整的 WebDAV 服务器地址、用户名及应用密码');
   }
-  const { dirUrl, baseUrl, authHeader } = buildWebDAVUrls(config, SYNC_FILENAME_PLAIN);
+  const { baseUrl, displayDirUrl, fileUrl, authHeader } = buildWebDAVUrls(
+    config,
+    SYNC_FILENAME_PLAIN
+  );
 
-  const probe = await crossPlatformRequest({
-    url: baseUrl,
-    method: 'PROPFIND',
-    headers: {
-      Authorization: authHeader,
-      Depth: '0',
-    },
-    corsProxyUrl: config.webdav.corsProxyUrl,
-  });
+  let verified = false;
+  try {
+    const probe = await crossPlatformRequest({
+      url: `${baseUrl}/`,
+      method: 'PROPFIND',
+      headers: {
+        Authorization: authHeader,
+        Depth: '0',
+        'Content-Type': 'application/xml; charset=utf-8',
+      },
+      body: '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+      corsProxyUrl: config.webdav.corsProxyUrl,
+    });
 
-  if (probe.status === 401 || probe.status === 403) {
-    throw new Error(`WebDAV 登录鉴权失败（HTTP ${probe.status}），坚果云用户请使用“应用专用密码”`);
+    if (probe.status === 401 || probe.status === 403) {
+      throw new Error(`WebDAV 登录鉴权失败（HTTP ${probe.status}），坚果云用户请务必使用网页端生成的“应用专用密码”`);
+    }
+    if (probe.ok || probe.status === 207) {
+      verified = true;
+    } else if (probe.status !== 405 && probe.status !== 501) {
+      throw new Error(`WebDAV 服务响应异常（HTTP ${probe.status}）`);
+    }
+  } catch (err) {
+    if (!isUnsupportedHttpMethodError(err)) {
+      throw err;
+    }
   }
-  if (!probe.ok && probe.status !== 207) {
-    throw new Error(`WebDAV 服务响应异常（HTTP ${probe.status}）`);
+
+  // 当底层 HTTP 通道不支持 PROPFIND（或网关返回 405/501）时，降级使用标准 GET / OPTIONS 验证连通与鉴权
+  if (!verified) {
+    const getRoot = await crossPlatformRequest({
+      url: `${baseUrl}/`,
+      method: 'GET',
+      headers: {
+        Authorization: authHeader,
+      },
+      corsProxyUrl: config.webdav.corsProxyUrl,
+    });
+
+    if (getRoot.status === 401 || getRoot.status === 403) {
+      throw new Error(`WebDAV 登录鉴权失败（HTTP ${getRoot.status}），坚果云用户请务必使用“应用专用密码”`);
+    }
+
+    if (getRoot.ok || getRoot.status === 204 || getRoot.status === 207) {
+      verified = true;
+    } else if (getRoot.status === 405 || getRoot.status === 400 || getRoot.status === 501) {
+      const getFileProbe = await crossPlatformRequest({
+        url: fileUrl,
+        method: 'GET',
+        headers: {
+          Authorization: authHeader,
+        },
+        corsProxyUrl: config.webdav.corsProxyUrl,
+      });
+      if (getFileProbe.status === 401 || getFileProbe.status === 403) {
+        throw new Error(`WebDAV 登录鉴权失败（HTTP ${getFileProbe.status}），坚果云用户请务必使用“应用专用密码”`);
+      }
+      if (getFileProbe.ok || getFileProbe.status === 404) {
+        verified = true;
+      } else {
+        throw new Error(`WebDAV 服务响应异常（HTTP ${getFileProbe.status}）`);
+      }
+    } else {
+      throw new Error(`WebDAV 服务响应异常（HTTP ${getRoot.status}）`);
+    }
   }
 
-  await ensureWebDAVDirectory(config);
-  return `WebDAV 连接成功，同步目录就绪：${dirUrl}`;
+  const dirResult = await ensureWebDAVDirectory(config);
+  if (!dirResult.dirReady && dirResult.fallbackWarning) {
+    throw new Error(`账号与服务器连接成功，但${dirResult.fallbackWarning}`);
+  }
+  return `WebDAV 连接成功，同步目录就绪：${displayDirUrl}`;
 };
 
 const pullWebDAV = async (config: CloudSyncConfig): Promise<SyncBundlePayload | null> => {
@@ -405,7 +611,7 @@ const pullWebDAV = async (config: CloudSyncConfig): Promise<SyncBundlePayload | 
       continue;
     }
     if (res.status === 401 || res.status === 403) {
-      throw new Error(`WebDAV 鉴权失败（HTTP ${res.status}）`);
+      throw new Error(`WebDAV 鉴权失败（HTTP ${res.status}），坚果云请确认使用的是应用专用密码`);
     }
     if (!res.ok) {
       throw new Error(`读取 WebDAV 云端备份失败（HTTP ${res.status}）`);
@@ -420,9 +626,9 @@ const pullWebDAV = async (config: CloudSyncConfig): Promise<SyncBundlePayload | 
 };
 
 const pushWebDAV = async (config: CloudSyncConfig, payloadText: string): Promise<void> => {
-  await ensureWebDAVDirectory(config);
+  const dirResult = await ensureWebDAVDirectory(config);
   const fileName = config.e2eeEnabled ? SYNC_FILENAME_ENC : SYNC_FILENAME_PLAIN;
-  const { fileUrl, authHeader } = buildWebDAVUrls(config, fileName);
+  const { fileUrl, cleanFolder, authHeader } = buildWebDAVUrls(config, fileName);
 
   const res = await crossPlatformRequest({
     url: fileUrl,
@@ -435,6 +641,21 @@ const pushWebDAV = async (config: CloudSyncConfig, payloadText: string): Promise
     corsProxyUrl: config.webdav.corsProxyUrl,
   });
 
+  if (res.status === 401 || res.status === 403) {
+    throw new Error(`WebDAV 写入鉴权失败（HTTP ${res.status}），请检查账号或坚果云应用专用密码`);
+  }
+  if (res.status === 404 || res.status === 409) {
+    throw new Error(
+      dirResult.fallbackWarning ||
+        `写入 WebDAV 失败（HTTP ${res.status}）：远端目录「${cleanFolder || '/'}」不存在或冲突，请确认目录存在后再试`
+    );
+  }
+  if (res.status === 423) {
+    throw new Error('写入 WebDAV 失败（HTTP 423）：云端文件正在被其他客户端锁定，请稍后再试');
+  }
+  if (res.status === 503) {
+    throw new Error('写入 WebDAV 失败（HTTP 503）：坚果云等网盘限流，请等待几秒后重试');
+  }
   if (!res.ok && res.status !== 201 && res.status !== 204) {
     throw new Error(`写入 WebDAV 失败（HTTP ${res.status}）`);
   }
@@ -916,6 +1137,9 @@ export const executeCloudSync = async (options: {
         : plainJson;
     };
 
+    const includeExportFormulas = config.syncExportCustomFormulas !== false;
+    const includeImportFormulas = config.syncImportCustomFormulas !== false;
+
     let finalPatients = patients;
     let finalVisits = visits;
     let finalFormulas = customFormulas;
@@ -927,10 +1151,16 @@ export const executeCloudSync = async (options: {
 
     if (mode === 'push') {
       await createLocalSnapshot('云端覆盖上传前备份', patients, visits, tombstones, customFormulas);
-      const outText = await serializeBundle(patients, visits, customFormulas, tombstones);
+      const exportFormulas = includeExportFormulas ? customFormulas : [];
+      const exportTombstones = includeExportFormulas
+        ? tombstones
+        : tombstones.filter((t) => t.entityType !== 'formula');
+      const outText = await serializeBundle(patients, visits, exportFormulas, exportTombstones);
       await pushRemote(outText);
       uploadedRemote = true;
-      message = `已将本地 ${patients.length} 位患者、${visits.length} 条医案与 ${customFormulas.length} 首方剂上传覆盖云端`;
+      message = includeExportFormulas
+        ? `已将本地 ${patients.length} 位患者、${visits.length} 条医案与 ${exportFormulas.length} 首方剂上传覆盖云端`
+        : `已将本地 ${patients.length} 位患者、${visits.length} 条医案上传覆盖云端（未勾选备份自拟/导入方剂）`;
       details = config.e2eeEnabled ? '已使用 AES-256-GCM 端到端加密传输' : 'JSON 明文同步包';
     } else if (mode === 'pull') {
       const remote = await pullRemote();
@@ -940,50 +1170,142 @@ export const executeCloudSync = async (options: {
       await createLocalSnapshot('云端覆盖恢复前备份', patients, visits, tombstones, customFormulas);
       finalPatients = remote.patients;
       finalVisits = remote.visits;
-      finalFormulas = remote.customFormulas || [];
-      finalTombstones = remote.tombstones;
+      if (includeImportFormulas) {
+        finalFormulas = remote.customFormulas || [];
+        finalTombstones = remote.tombstones;
+      } else {
+        finalFormulas = customFormulas;
+        finalTombstones = [
+          ...remote.tombstones.filter((t) => t.entityType !== 'formula'),
+          ...tombstones.filter((t) => t.entityType === 'formula'),
+        ];
+      }
       changedLocal = true;
-      message = `已从云端拉取恢复 ${remote.patients.length} 位患者、${remote.visits.length} 条医案与 ${finalFormulas.length} 首方剂`;
+      message = includeImportFormulas
+        ? `已从云端拉取恢复 ${remote.patients.length} 位患者、${remote.visits.length} 条医案与 ${finalFormulas.length} 首方剂`
+        : `已从云端拉取恢复 ${remote.patients.length} 位患者与 ${remote.visits.length} 条医案（未勾选导入方剂，保留本机 ${finalFormulas.length} 首）`;
       details = `云端来源设备: ${remote.deviceId}`;
     } else {
       // Bidirectional smart merge (Moodiary core behavior)
       const remote = await pullRemote();
       if (!remote) {
-        const outText = await serializeBundle(patients, visits, customFormulas, tombstones);
+        const exportFormulas = includeExportFormulas ? customFormulas : [];
+        const exportTombstones = includeExportFormulas
+          ? tombstones
+          : tombstones.filter((t) => t.entityType !== 'formula');
+        const outText = await serializeBundle(patients, visits, exportFormulas, exportTombstones);
         await pushRemote(outText);
         uploadedRemote = true;
-        message = `云端初始化同步完成（已上传 ${patients.length} 位患者、${visits.length} 条医案、${customFormulas.length} 首方剂）`;
+        message = includeExportFormulas
+          ? `云端初始化同步完成（已上传 ${patients.length} 位患者、${visits.length} 条医案、${exportFormulas.length} 首方剂）`
+          : `云端初始化同步完成（已上传 ${patients.length} 位患者、${visits.length} 条医案，未勾选上传方剂）`;
         details = '首次在云端建立同步档案';
       } else {
+        const remoteFormulasList = (remote.customFormulas || []).map((f, idx) =>
+          normalizeFormulaTemplate(f, idx)
+        );
         const merged = mergeSyncDatasets(
-          { patients, visits, customFormulas, tombstones },
+          {
+            patients,
+            visits,
+            customFormulas: includeImportFormulas || includeExportFormulas ? customFormulas : [],
+            tombstones,
+          },
           {
             patients: remote.patients,
             visits: remote.visits,
-            customFormulas: remote.customFormulas || [],
+            customFormulas: remoteFormulasList,
             tombstones: remote.tombstones,
           }
         );
 
-        if (merged.changedLocal) {
-          await createLocalSnapshot('云端双向合并前自动快照', patients, visits, tombstones, customFormulas);
+        const nextLocalFormulas = includeImportFormulas ? merged.customFormulas : customFormulas;
+        const nextLocalTombstones = includeImportFormulas
+          ? merged.tombstones
+          : [
+              ...merged.tombstones.filter((t) => t.entityType !== 'formula'),
+              ...tombstones.filter((t) => t.entityType === 'formula'),
+            ];
+
+        const uploadFormulas = includeExportFormulas ? merged.customFormulas : remoteFormulasList;
+        const uploadTombstones = includeExportFormulas
+          ? merged.tombstones
+          : merged.tombstones.filter(
+              (t) =>
+                t.entityType !== 'formula' ||
+                remote.tombstones.some((rt) => rt.id === t.id)
+            );
+
+        const localFormulaIdsSig = customFormulas.map((x) => `${x.id}:${x.updatedAt || 0}`).sort().join('|');
+        const nextFormulaIdsSig = nextLocalFormulas.map((x) => `${x.id}:${x.updatedAt || 0}`).sort().join('|');
+        const localFormulaChanged = localFormulaIdsSig !== nextFormulaIdsSig;
+
+        const nonFormulaLocalChanged =
+          merged.patients.length !== patients.length ||
+          merged.visits.length !== visits.length ||
+          merged.patients.some((p) => {
+            const lp = patients.find((x) => x.id === p.id);
+            return !lp || (lp.updatedAt || 0) !== (p.updatedAt || 0);
+          }) ||
+          merged.visits.some((v) => {
+            const lv = visits.find((x) => x.id === v.id);
+            return !lv || (lv.updatedAt || 0) !== (v.updatedAt || 0);
+          }) ||
+          nextLocalTombstones.length !== tombstones.length;
+
+        const effectiveChangedLocal = nonFormulaLocalChanged || localFormulaChanged;
+
+        const remoteFp = JSON.stringify({
+          p: remote.patients.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+          v: remote.visits.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+          f: remoteFormulasList.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+          t: remote.tombstones.map((x) => `${x.id}:${x.deletedAt}`).sort(),
+        });
+        const uploadFp = JSON.stringify({
+          p: merged.patients.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+          v: merged.visits.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+          f: uploadFormulas.map((x) => `${x.id}:${x.updatedAt || 0}`).sort(),
+          t: uploadTombstones.map((x) => `${x.id}:${x.deletedAt}`).sort(),
+        });
+        const effectiveNeedsUpload = remoteFp !== uploadFp;
+
+        if (effectiveChangedLocal) {
+          await createLocalSnapshot(
+            '云端双向合并前自动快照',
+            patients,
+            visits,
+            tombstones,
+            customFormulas
+          );
         }
 
         finalPatients = merged.patients;
         finalVisits = merged.visits;
-        finalFormulas = merged.customFormulas;
-        finalTombstones = merged.tombstones;
-        changedLocal = merged.changedLocal;
+        finalFormulas = nextLocalFormulas;
+        finalTombstones = nextLocalTombstones;
+        changedLocal = effectiveChangedLocal;
 
-        if (merged.needsUpload || config.e2eeEnabled) {
-          if (merged.needsUpload) {
-            const outText = await serializeBundle(finalPatients, finalVisits, finalFormulas, finalTombstones);
-            await pushRemote(outText);
-            uploadedRemote = true;
-          }
+        if (effectiveNeedsUpload) {
+          const outText = await serializeBundle(
+            finalPatients,
+            finalVisits,
+            uploadFormulas,
+            uploadTombstones
+          );
+          await pushRemote(outText);
+          uploadedRemote = true;
         }
 
-        message = `双向同步完成：${merged.summaryText}`;
+        const extraHint =
+          !includeExportFormulas && !includeImportFormulas
+            ? '（未勾选同步方剂）'
+            : !includeExportFormulas
+              ? '（仅拉取/未勾选上传方剂）'
+              : !includeImportFormulas
+                ? '（已保留本机方剂，未从云端导入方剂）'
+                : '';
+
+        message = `双向同步完成：${merged.summaryText}${extraHint}`;
         details = `${uploadedRemote ? '已更新云端档案' : '云端已是最新'}${
           config.e2eeEnabled ? ' · AES-256-GCM 加密' : ''
         }`;

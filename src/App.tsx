@@ -534,6 +534,7 @@ export default function App() {
         <PatientHistoryModal
           patient={historyPatient}
           visits={visits}
+          customFormulas={customFormulas}
           onClose={() => setHistoryPatientId(null)}
           onStartNewVisitForPatient={(pid) => {
             setHistoryPatientId(null);

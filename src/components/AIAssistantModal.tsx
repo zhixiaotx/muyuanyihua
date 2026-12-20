@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Sparkles, Send, Bot, User, X, Loader2, BookOpen, Stethoscope, Settings, Key } from 'lucide-react';
 import { Patient, VisitRecord } from '../types';
-import { AiApiProfile, loadAiProfiles, loadActiveAiProfileId } from '../utils/aiApiConfig';
+import { AiApiProfile, loadAiProfiles, loadActiveAiProfileId, saveActiveAiProfileId, saveAiProfiles } from '../utils/aiApiConfig';
 import { AiSettingsModal } from './AiSettingsModal';
 
 interface AIAssistantModalProps {
@@ -127,9 +127,14 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({
                 <div className="flex flex-wrap items-center gap-1.5 mt-1">
                   <span className="text-[11px] sm:text-xs text-emerald-200">接口:</span>
                   <select
-                    value={activeProfileId}
+                    value={activeProfile?.id || activeProfileId}
                     onChange={e => {
-                      setActiveProfileId(e.target.value);
+                      const nextId = e.target.value;
+                      setActiveProfileId(nextId);
+                      saveActiveAiProfileId(nextId);
+                      const updated = profiles.map(p => ({ ...p, isDefault: p.id === nextId }));
+                      setProfiles(updated);
+                      saveAiProfiles(updated);
                     }}
                     className="bg-emerald-950/80 text-amber-200 text-xs rounded-lg px-2 py-1 border border-emerald-700 focus:outline-hidden max-w-[160px] sm:max-w-xs truncate"
                   >
